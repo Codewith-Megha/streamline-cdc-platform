@@ -1,0 +1,62 @@
+# Streamline CDC platform — entry points.
+# Run `make help` for the list of targets.
+
+SHELL := /usr/bin/env bash
+.SHELLFLAGS := -euo pipefail -c
+.DEFAULT_GOAL := help
+
+CLUSTER_NAME ?= streamline
+KUBE_CONTEXT := kind-$(CLUSTER_NAME)
+export CLUSTER_NAME
+
+TF_DIRS := terraform/local/cluster terraform/local/bootstrap
+TF_CLUSTER := terraform -chdir=terraform/local/cluster
+
+.PHONY: help
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+.PHONY: prereqs
+prereqs: ## Check required tools, Docker and available memory
+	@scripts/check-prereqs.sh
+
+.PHONY: up
+up: prereqs ## Create the cluster, object store and Argo CD; wait until everything is synced
+	@scripts/bootstrap.sh
+
+.PHONY: down
+down: ## Delete the cluster and everything in it
+	@scripts/teardown.sh
+
+.PHONY: status
+status: ## Show nodes, Argo CD apps and unhealthy pods
+	@scripts/status.sh
+
+.PHONY: argocd-password
+argocd-password: ## Print the Argo CD admin password
+	@kubectl --context $(KUBE_CONTEXT) -n argocd get secret argocd-initial-admin-secret \
+		-o jsonpath='{.data.password}' | base64 -d; echo
+
+.PHONY: s3-credentials
+s3-credentials: ## Print export lines for the in-cluster S3 credentials
+	@echo "export AWS_ACCESS_KEY_ID=$$($(TF_CLUSTER) output -raw s3_access_key_id)"
+	@echo "export AWS_SECRET_ACCESS_KEY=$$($(TF_CLUSTER) output -raw s3_secret_access_key)"
+	@echo "export AWS_ENDPOINT_URL=$$($(TF_CLUSTER) output -raw s3_endpoint)"
+
+.PHONY: lint
+# Validation uses its own data dir so it never touches the real (S3) backend.
+lint: ## Static checks: terraform fmt/validate, helm lint, kustomize build, shellcheck
+	terraform fmt -check -recursive terraform
+	@for d in $(TF_DIRS); do \
+		echo "terraform validate $$d"; \
+		TF_DATA_DIR=.terraform-lint terraform -chdir=$$d init -backend=false -input=false >/dev/null; \
+		TF_DATA_DIR=.terraform-lint terraform -chdir=$$d validate; \
+	done
+	@if command -v helm >/dev/null; then \
+		helm lint terraform/local/bootstrap/charts/root-app --set repoURL=https://example.invalid; \
+		helm lint gitops/bootstrap --set repoURL=https://example.invalid; \
+	else echo "helm not installed: skipping helm lint"; fi
+	kubectl kustomize gitops/platform >/dev/null
+	kubectl kustomize gitops/workloads >/dev/null
+	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh; \
+	else echo "shellcheck not installed: skipping"; fi

@@ -1,0 +1,15 @@
+# repoURL and revision are injected by the root Application
+# (terraform/local/bootstrap/charts/root-app), so every child app tracks the
+# same repo and branch as the root.
+repoURL: ""
+revision: main
+
+# One Application per directory. Lower sync waves sync first: platform
+# (operators, namespaces) must be in place before workloads that use them.
+apps:
+  - name: platform
+    path: gitops/platform
+    syncWave: "0"
+  - name: workloads
+    path: gitops/workloads
+    syncWave: "10"

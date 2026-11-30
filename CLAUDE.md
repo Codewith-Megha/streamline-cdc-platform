@@ -3,7 +3,7 @@
 ## What this project is
 A portfolio project for a DevOps engineer (3+ yrs, AWS/Terraform/EKS/CI-CD, data-platform background).
 It shows a production-style platform built the way a platform team would build it:
-Postgres change-data-capture → Debezium on Kafka → MinIO (S3-compatible), deployed with
+Postgres change-data-capture → Debezium on Kafka → SeaweedFS (S3-compatible), deployed with
 Terraform + Argo CD on a local Kubernetes cluster, with DevSecOps, observability/SLOs,
 autoscaling, chaos testing and DR.
 
@@ -27,21 +27,21 @@ command, and well documented.
 | Concern | Tool |
 |---|---|
 | Cluster | kind (3 nodes: 1 control plane, 2 workers) |
-| IaC | Terraform (or OpenTofu) with kind/helm/kubernetes providers; state stored in MinIO S3 backend after bootstrap |
+| IaC | Terraform (or OpenTofu) with kind/helm/kubernetes providers; state stored in SeaweedFS S3 backend after bootstrap (two stacks, see ADR 0003) |
 | AWS IaC (validate-only) | `terraform/aws/` modules for VPC, EKS, IAM (IRSA), S3. CI runs `fmt`, `validate`, `tflint` and Checkov only, never `apply` |
 | GitOps | Argo CD with app-of-apps pattern; Argo Rollouts for canary |
 | Database | CloudNativePG (Postgres with logical replication enabled) |
 | Streaming | Strimzi Kafka (KRaft) + Kafka Connect with Debezium Postgres connector |
-| Object storage | MinIO; S3 sink connector writes to a bucket |
+| Object storage | SeaweedFS (replaces MinIO, which no longer ships pinned images — see ADR 0002); S3 sink connector writes to a bucket |
 | App | Small Python service (`apps/orders-api`) writing to Postgres, plus a load generator |
 | Autoscaling | KEDA scaling a consumer on Kafka consumer-group lag |
 | Right-sizing | Goldilocks (VPA recommendations) |
 | Observability | kube-prometheus-stack; Grafana dashboards as code (JSON in git); Alertmanager → Discord/Slack webhook (URL supplied via secret, optional) |
-| SLO | Replication lag: e.g. 99% of changes land in MinIO within 60s. Define as Prometheus recording rules plus burn-rate alerts |
+| SLO | Replication lag: e.g. 99% of changes land in object storage within 60s. Define as Prometheus recording rules plus burn-rate alerts |
 | Supply chain | GitHub Actions: lint, test, Trivy (image + IaC), Checkov, gitleaks, SBOM (Syft), cosign keyless signing, push to GHCR |
 | Policy | Kyverno: only signed images from GHCR; require resource limits; disallow `:latest` |
 | Chaos | Chaos Mesh experiments (kill Kafka broker, kill Connect worker, network delay to Postgres) |
-| DR | Velero backing up to MinIO; scripted backup → delete namespace → restore, with measured RTO |
+| DR | Velero backing up to SeaweedFS; scripted backup → delete namespace → restore, with measured RTO |
 
 ## Repo layout (target)
 ```
@@ -50,11 +50,11 @@ command, and well documented.
 ├── README.md                # architecture diagram (Mermaid), quickstart, demo GIF, results
 ├── Makefile                 # make up / down / demo / chaos / dr-test / lint
 ├── terraform/
-│   ├── local/               # kind cluster + bootstrap (Argo CD, MinIO) — applied
+│   ├── local/               # cluster/ (kind + SeaweedFS) and bootstrap/ (Argo CD) — applied
 │   └── aws/                 # EKS-ready modules — validate-only
 ├── gitops/
 │   ├── bootstrap/           # app-of-apps root
-│   ├── platform/            # strimzi, cnpg, minio, keda, kyverno, monitoring, velero, chaos-mesh
+│   ├── platform/            # strimzi, cnpg, keda, kyverno, monitoring, velero, chaos-mesh
 │   └── workloads/           # orders-api, kafka-connect, connectors, consumer
 ├── charts/                  # Helm charts written by hand for our own apps
 ├── apps/orders-api/         # Python service + Dockerfile + tests
@@ -77,12 +77,12 @@ Work one phase at a time. At the end of each phase:
 4. Stop and summarise what was done, how to verify it, and what is next. Wait for approval
    before starting the next phase.
 
-**Phase 1 — Foundation:** repo skeleton, Makefile, kind cluster via Terraform, MinIO, Argo CD
+**Phase 1 — Foundation:** repo skeleton, Makefile, kind cluster via Terraform, SeaweedFS, Argo CD
 bootstrapped with app-of-apps. `make up` gives a healthy cluster with Argo CD synced.
 
 **Phase 2 — Data path:** CloudNativePG Postgres, orders-api plus load generator, Strimzi Kafka,
-Kafka Connect with Debezium source and S3 sink to MinIO. Verify that an insert in Postgres
-shows up as an object in MinIO.
+Kafka Connect with Debezium source and S3 sink to SeaweedFS. Verify that an insert in Postgres
+shows up as an object in the bucket.
 
 **Phase 3 — CI/CD & supply chain:** GitHub Actions workflows (app and IaC), Trivy, Checkov,
 gitleaks, SBOM, cosign keyless, GHCR. Hand-written Helm chart for orders-api. Argo Rollouts

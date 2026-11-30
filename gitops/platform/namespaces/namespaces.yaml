@@ -1,0 +1,17 @@
+# Namespaces for the data path (Phase 2). Created centrally so labels and
+# guardrails are consistent and do not depend on each operator's chart.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: data # CloudNativePG Postgres
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+    platform.streamline.dev/tier: data
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: streaming # Strimzi Kafka + Kafka Connect
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+    platform.streamline.dev/tier: data
