@@ -1,0 +1,32 @@
+# Checkov configuration (CI: ci-iac.yml, locally: checkov --config-file .checkov.yaml -d .)
+# Every skipped check has a reason. Resource-specific skips live next to the
+# resource (checkov.io/skipN annotations or #checkov:skip comments).
+framework:
+  - terraform
+  - kubernetes
+  - helm
+  - dockerfile
+  - github_actions
+compact: true
+quiet: true
+skip-path:
+  - .terraform
+  - .terraform-lint
+  - apps/orders-api/.venv
+skip-check:
+  # Dockerfile HEALTHCHECK: liveness/readiness are Kubernetes probes, which is
+  # what actually restarts containers here.
+  - CKV_DOCKER_2
+  # ADD instead of COPY: used only as `ADD --checksum=sha256:...` to download
+  # and verify connector plugins in one step (images/kafka-connect).
+  - CKV_DOCKER_4
+  # imagePullPolicy Always: images are pinned to immutable tags/digests, so
+  # IfNotPresent is equivalent and avoids a registry round-trip per pod start.
+  - CKV_K8S_15
+  # "default namespace": a false positive for templated/kustomized manifests.
+  # Namespaces are set at deploy time (Helm .Release.Namespace, kustomize
+  # `namespace:`, Argo CD destination); Checkov renders them into "default".
+  - CKV_K8S_21
+  # NetworkPolicies: a known gap, planned with the Phase 6 hardening (Strimzi
+  # already creates NetworkPolicies for Kafka). See docs/decisions/0009-supply-chain.md.
+  - CKV2_K8S_6

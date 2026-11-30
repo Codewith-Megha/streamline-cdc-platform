@@ -1,0 +1,27 @@
+# Trivy vulnerability waivers. Every entry is scoped to one file path, states
+# why the vulnerability is not exploitable here, and expires so it must be
+# re-reviewed. Policy: docs/decisions/0009-supply-chain.md.
+vulnerabilities:
+  # All three live in the Aiven S3 sink connector's bundled dependencies
+  # (v3.4.3, the latest release). There is no patched upstream build yet.
+  - id: CVE-2024-47561
+    paths:
+      - "opt/kafka/plugins/aiven-s3-sink/avro-1.11.0.jar"
+    statement: >-
+      Avro schema-parsing RCE. The sink writes JSON Lines (format.output.type=jsonl)
+      and never parses Avro schemas; Kafka is only reachable inside the cluster.
+    expired_at: 2027-03-01
+  - id: CVE-2025-30065
+    paths:
+      - "opt/kafka/plugins/aiven-s3-sink/parquet-avro-1.15.0.jar"
+    statement: >-
+      parquet-avro RCE when *reading* Parquet files. The sink only writes, and
+      never in Parquet format.
+    expired_at: 2027-03-01
+  - id: CVE-2026-75595
+    paths:
+      - "opt/kafka/plugins/aiven-s3-sink/netty-handler-4.1.115.Final.jar"
+    statement: >-
+      Netty SNI routing bypass in a TLS *server* (SslClientHelloHandler). Kafka
+      Connect runs no Netty TLS server; the AWS SDK only uses Netty as an HTTP client.
+    expired_at: 2027-03-01

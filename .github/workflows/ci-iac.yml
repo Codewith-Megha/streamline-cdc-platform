@@ -1,0 +1,127 @@
+# Infrastructure & repo hygiene CI: runs on every push and PR (no path
+# filter: it is fast, and secret scanning must always run).
+name: ci-iac
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-iac-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TERRAFORM_VERSION: 1.17.2
+  TFLINT_VERSION: v0.66.0
+  CHECKOV_VERSION: 3.4.12
+  TRIVY_VERSION: v0.76.2
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  HELM_VERSION: v3.22.1
+
+jobs:
+  secrets:
+    name: gitleaks (full history)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan every commit, not just the tip
+          persist-credentials: false
+      # The gitleaks binary (MIT), checksum-verified. The gitleaks GitHub Action
+      # needs a licence for organisations, the binary does not.
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks && rm gitleaks.tgz
+      - run: ./gitleaks git --redact --verbose --no-banner .
+
+  terraform:
+    name: terraform fmt / validate / tflint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive terraform
+      - name: terraform validate (every stack, no backend)
+        run: |
+          for dir in $(find terraform -name '*.tf' -printf '%h\n' | sort -u); do
+            echo "::group::${dir}"
+            terraform -chdir="${dir}" init -backend=false -input=false
+            terraform -chdir="${dir}" validate
+            echo "::endgroup::"
+          done
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # avoids API rate limits when fetching plugins
+      - run: tflint --recursive --format compact
+
+  checkov:
+    name: checkov (terraform, k8s, helm, dockerfiles, actions)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - run: pip install "checkov==${CHECKOV_VERSION}"
+      - run: checkov --directory . --config-file .checkov.yaml
+
+  trivy-config:
+    name: trivy (IaC misconfiguration)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  lint:
+    name: shellcheck / helm lint / kustomize
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh
+      - name: helm lint
+        run: |
+          helm lint terraform/local/bootstrap/charts/root-app --set repoURL=https://example.invalid
+          helm lint gitops/bootstrap --set repoURL=https://example.invalid
+          helm lint charts/orders-api --strict --set image.tag=sha-ci0000
+      - name: kustomize build (every kustomization)
+        run: |
+          for dir in $(find gitops -name kustomization.yaml -printf '%h\n' | sort); do
+            echo "kustomize build ${dir}"
+            kubectl kustomize "${dir}" > /dev/null
+          done
