@@ -248,6 +248,7 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | `make up` re-run (no changes) | 41 s, 0 resources changed |
 | End-to-end latency, API insert → object in S3 (`make demo`, 6 runs) | 4.1–10.3 s, which fits the 10 s sink commit interval |
 | Memory of the 3 kind nodes, full Phase 2 with load running | ~6.1 GiB (`docker stats`) |
+| End-to-end latency, API insert → object in S3 (`make demo`, 1 run, Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | 6.55 s |
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
 | CDC lag p99 under sustained load | TODO(measure) (Phase 4) |
