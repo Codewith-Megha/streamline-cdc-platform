@@ -1,0 +1,76 @@
+# Release: promote already-built, already-signed images to a version tag.
+#
+# Build once, promote by digest: a tag vX.Y.Z on commit C re-tags the images
+# that ci-app built and signed for C (sha-<C[0:7]>) as X.Y.Z. Nothing is
+# rebuilt, so the digest (and its signature and SBOM attestation) stay the
+# same. The signature is verified before promotion.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  COSIGN_VERSION: v3.1.6
+  CRANE_VERSION: v0.22.1
+  CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the GitHub release
+      packages: write # add tags in GHCR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Install crane (checksum-verified)
+        run: |
+          curl -sSfL -o crane.tgz \
+            "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          echo "${CRANE_SHA256}  crane.tgz" | sha256sum -c -
+          tar -xzf crane.tgz crane && sudo mv crane /usr/local/bin/ && rm crane.tgz
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Verify signatures, then tag
+        id: promote
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          src_tag="sha-${GITHUB_SHA::7}"
+          notes="release-notes.md"
+          {
+            echo "Images built and signed by [ci-app](../../actions/workflows/ci-app.yml) for ${GITHUB_SHA::7}, promoted without rebuilding."
+            echo ""
+            echo "| image | digest |"
+            echo "|---|---|"
+          } > "${notes}"
+          for name in orders-api kafka-connect; do
+            image="ghcr.io/codewith-megha/streamline-${name}"
+            digest="$(crane digest "${image}:${src_tag}")"
+            cosign verify "${image}@${digest}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github.com/[Cc]odewith-[Mm]egha/streamline-cdc-platform/\.github/workflows/ci-app\.yml@' \
+              > /dev/null
+            crane tag "${image}@${digest}" "${version}"
+            echo "| \`${image}:${version}\` | \`${digest}\` |" >> "${notes}"
+          done
+          {
+            echo ""
+            echo "Verify:"
+            echo '```'
+            echo "cosign verify ghcr.io/codewith-megha/streamline-orders-api:${version} \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  --certificate-identity-regexp '^https://github.com/[Cc]odewith-[Mm]egha/streamline-cdc-platform/'"
+            echo '```'
+          } >> "${notes}"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file release-notes.md --verify-tag

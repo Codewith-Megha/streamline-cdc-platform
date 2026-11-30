@@ -75,6 +75,7 @@ lint: ## Static checks: terraform fmt/validate, helm lint, kustomize build, shel
 	@if command -v helm >/dev/null; then \
 		helm lint terraform/local/bootstrap/charts/root-app --set repoURL=https://example.invalid; \
 		helm lint gitops/bootstrap --set repoURL=https://example.invalid; \
+		helm lint charts/orders-api --strict --set image.tag=sha-lint000; \
 	else echo "helm not installed: skipping helm lint"; fi
 	@for d in $(KUSTOMIZE_DIRS); do echo "kustomize build $$d"; kubectl kustomize $$d >/dev/null; done
 	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh; \
