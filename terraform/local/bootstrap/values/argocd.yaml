@@ -1,0 +1,57 @@
+# Argo CD Helm values for the local kind cluster (chart: argo-helm/argo-cd).
+# Sized for a laptop: single replicas, no SSO, small requests, every
+# container has requests and limits.
+
+global:
+  domain: 127.0.0.1:8080
+
+configs:
+  params:
+    # TLS is terminated nowhere on a laptop; the UI is only bound to 127.0.0.1.
+    # In a real cluster, terminate TLS at the ingress/gateway instead.
+    server.insecure: true
+  cm:
+    # Faster feedback while developing; the default is 180s.
+    timeout.reconciliation: 60s
+    # The admin user is the only local user; SSO (Dex) is disabled below.
+    admin.enabled: true
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 768Mi }
+
+server:
+  service:
+    type: NodePort
+    nodePortHttp: 30080 # mapped to 127.0.0.1:8080 by kind (terraform/local/cluster)
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+repoServer:
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+applicationSet:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+
+redis:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+
+redisSecretInit:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 64Mi }
+
+# Not needed on a laptop: no SSO and no chat notifications (alerting is
+# handled by Alertmanager in Phase 4).
+dex:
+  enabled: false
+notifications:
+  enabled: false

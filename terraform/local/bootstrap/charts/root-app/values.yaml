@@ -1,0 +1,3 @@
+# Set by Terraform (terraform/local/bootstrap/main.tf).
+repoURL: ""
+revision: main
