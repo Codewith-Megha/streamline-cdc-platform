@@ -5,12 +5,12 @@ apiVersion: v1
 kind: LimitRange
 metadata:
   name: default-container-resources
-  namespace: data
+  namespace: orders
 spec:
   limits:
     - type: Container
       defaultRequest: { cpu: 50m, memory: 64Mi }
-      default: { cpu: 500m, memory: 512Mi }
+      default: { cpu: 500m, memory: 256Mi }
 ---
 apiVersion: v1
 kind: LimitRange

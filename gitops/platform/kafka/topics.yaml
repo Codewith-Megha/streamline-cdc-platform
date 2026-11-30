@@ -1,0 +1,51 @@
+# Topics as code. Debezium names change-event topics <topic.prefix>.<schema>.<table>.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: cdc.public.orders
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    # Keep raw change events for 3 days; the durable copy lives in S3.
+    retention.ms: 259200000
+    min.insync.replicas: 2
+---
+# Kafka Connect's internal topics. Compacted, as Connect requires.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect-configs
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: compact
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect-offsets
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  partitions: 5
+  replicas: 3
+  config:
+    cleanup.policy: compact
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect-status
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    cleanup.policy: compact

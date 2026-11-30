@@ -15,6 +15,36 @@ configs:
     timeout.reconciliation: 60s
     # The admin user is the only local user; SSO (Dex) is disabled below.
     admin.enabled: true
+    # Argo CD does not report a child Application's health to its parent by
+    # default, so the app-of-apps sync waves would not wait for each other.
+    # This check (from the Argo CD docs) makes the root app wait until each
+    # wave's Applications are Healthy, e.g. operators (and their CRDs) before
+    # the clusters that use them.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+  # Public OCI Helm registries for the operator charts. No credentials.
+  repositories:
+    cloudnative-pg:
+      type: helm
+      name: cloudnative-pg
+      url: ghcr.io/cloudnative-pg/charts
+      enableOCI: "true"
+    strimzi:
+      type: helm
+      name: strimzi
+      url: quay.io/strimzi-helm
+      enableOCI: "true"
 
 controller:
   resources:
