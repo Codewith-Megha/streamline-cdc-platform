@@ -57,7 +57,8 @@ command, and well documented.
 │   ├── platform/            # strimzi, cnpg, keda, kyverno, monitoring, velero, chaos-mesh
 │   └── workloads/           # orders-api, kafka-connect, connectors, consumer
 ├── charts/                  # Helm charts written by hand for our own apps
-├── apps/orders-api/         # Python service + Dockerfile + tests
+├── apps/orders-api/         # Python service + load generator + Dockerfile + tests
+├── images/kafka-connect/    # Kafka Connect image (Debezium + S3 sink plugins)
 ├── observability/           # dashboards/*.json, rules/*.yaml (SLOs, alerts)
 ├── chaos/                   # Chaos Mesh experiments
 ├── scripts/                 # bootstrap, dr-test.sh, measure-lag.sh

@@ -67,7 +67,8 @@ while [ "$(date +%s)" -lt "${deadline}" ]; do
       [ -z "${key}" ] && continue
       [ -n "${checked[${key}]:-}" ] && continue
       checked["${key}"]=1
-      if line="$(s3 "${BUCKET}/${key}" | gzip -dc | grep -F "\"${customer}\"" | head -n1)" && [ -n "${line}" ]; then
+      # Percent-encode "=" (from dt=/hr=) so curl's SigV4 signature matches the server's.
+      if line="$(s3 "${BUCKET}/${key//=/%3D}" | gzip -dc | grep -F "\"${customer}\"" | head -n1)" && [ -n "${line}" ]; then
         elapsed_ms=$(( $(now_ms) - start_ms ))
         log "Found in s3://${BUCKET}/${key}"
         jq . <<<"${line}"

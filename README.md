@@ -14,34 +14,43 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 | Phase | Scope | Status |
 |---|---|---|
 | 1. Foundation | Repo skeleton, Makefile, kind via Terraform, S3 store, Argo CD app-of-apps | ✅ done |
-| 2. Data path | CloudNativePG, orders-api + load generator, Strimzi Kafka, Debezium, S3 sink | ⏳ next |
-| 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | planned |
+| 2. Data path | CloudNativePG, orders-api + load generator, Strimzi Kafka, Debezium, S3 sink | ✅ done |
+| 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ⏳ next |
 | 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | planned |
 | 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | planned |
 | 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | planned |
 | 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | planned |
 
-## Architecture (Phase 1)
+## Architecture
 
 ```mermaid
 flowchart LR
-  dev["make up"] --> tf1["Terraform<br/>cluster stack"]
-  tf1 --> kind["kind cluster<br/>1 control plane + 2 workers"]
-  tf1 --> s3[("SeaweedFS<br/>S3 API")]
-  dev --> tf2["Terraform<br/>bootstrap stack"]
-  tf2 -- "remote state + lock" --> s3
-  tf2 --> argo["Argo CD"]
-  argo -- "app-of-apps" --> apps["platform / workloads<br/>Applications"]
-  git[("this repo<br/>gitops/")] --> argo
+  lg["load generator"] --> api["orders-api<br/>(FastAPI)"]
+  api --> pg[("Postgres 18<br/>CloudNativePG")]
+  pg -- "WAL (logical decoding)" --> dbz["Debezium source<br/>Kafka Connect"]
+  dbz --> k[("Kafka 4.3 KRaft<br/>Strimzi, 3 nodes")]
+  k --> sink["S3 sink<br/>Kafka Connect"]
+  sink --> s3[("SeaweedFS<br/>s3://cdc-events")]
+
+  subgraph gitops["Delivered by Terraform + Argo CD"]
+    direction TB
+    tf["Terraform: kind, SeaweedFS,<br/>Argo CD"] --> argo["Argo CD app-of-apps<br/>(sync waves)"]
+  end
 ```
 
-More detail, including the target data path, is in
-[docs/architecture.md](docs/architecture.md). Design decisions are recorded in
+Every row change in `orders` becomes a JSON line (the full Debezium `before`/`after`
+envelope) in `s3://cdc-events/cdc.public.orders/dt=YYYY-MM-DD/hr=HH/…jsonl.gz`.
+More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 [docs/decisions](docs/decisions/README.md).
 
-> **Why SeaweedFS and not MinIO?** MinIO no longer publishes pinned community
-> images (Docker Hub repos removed; quay.io has `latest` only) and is in
-> maintenance mode. See [ADR 0002](docs/decisions/0002-seaweedfs-instead-of-minio.md).
+| Component | Version | Why it was chosen |
+|---|---|---|
+| kind / Kubernetes | 0.33.0 / 1.37.0 | [ADR 0001](docs/decisions/0001-kind-for-local-kubernetes.md) |
+| SeaweedFS (S3) | 4.55 | [ADR 0002](docs/decisions/0002-seaweedfs-instead-of-minio.md): MinIO no longer ships pinned images |
+| Argo CD | 3.6.3 (chart 10.20.0) | [ADR 0004](docs/decisions/0004-argocd-app-of-apps.md) |
+| Strimzi / Kafka | 1.3.1 / 4.3.2 | [ADR 0005](docs/decisions/0005-strimzi-kafka-kraft.md) |
+| CloudNativePG / Postgres | 1.30.2 / 18.7 | [ADR 0006](docs/decisions/0006-cloudnativepg.md) |
+| Debezium / Aiven S3 sink | 3.7.1.Final / 3.4.3 | [ADR 0007](docs/decisions/0007-kafka-connect-image-and-connectors.md) |
 
 ## Quickstart
 
@@ -53,11 +62,23 @@ More detail, including the target data path, is in
 | kind | 0.33.0 | https://kind.sigs.k8s.io/docs/user/quick-start/#installation |
 | kubectl | 1.37 | https://kubernetes.io/docs/tasks/tools/ |
 | Terraform (or OpenTofu) | 1.17.2 (>= 1.9) | https://developer.hashicorp.com/terraform/install |
-| make, git, curl | any recent | your OS package manager |
+| make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-Give Docker **at least 8 GB of RAM**. Phase 1 alone uses about 1.9 GiB (see
-[Results](#results)); later phases add Kafka, Postgres and monitoring.
+**Memory:** the full Phase 2 platform uses about **6 GiB** (see [Results](#results)).
+Give Docker **at least 10 GB** (a 16 GB laptop works). An 8 GB lite profile
+comes in Phase 5.
+
+**Windows:** run everything inside **WSL2 (Ubuntu)** with Docker Desktop's WSL
+integration turned on. Clone the repo into the Linux home folder (`~`), not
+`/mnt/c`. Set the memory limit in `%USERPROFILE%\.wslconfig`:
+
+```ini
+[wsl2]
+memory=10GB
+```
+
+Then run `wsl --shutdown` and restart Docker Desktop.
 
 ```bash
 make prereqs   # checks tool versions, that Docker is running, and free RAM
@@ -72,33 +93,42 @@ Push your branch before running `make up`.
 make up
 ```
 
-`make up` is idempotent: run it again to converge. When it finishes, the output shows:
+`make up` builds the orders-api and Kafka Connect images, creates everything,
+and blocks until all 8 Argo CD apps are Synced and Healthy. The first run
+downloads about 2 GB of images. It is idempotent: run it again to converge.
 
 | What | Where |
 |---|---|
 | Argo CD UI | http://127.0.0.1:8080, user `admin`, password from `make argocd-password` |
+| orders-api (OpenAPI docs) | http://127.0.0.1:8081/docs |
 | S3 API (SeaweedFS) | http://127.0.0.1:8333, credentials from `make s3-credentials` |
 | kubectl context | `kind-streamline` |
 
-### Verify
+### See CDC working
 
 ```bash
-make status
+make demo
+```
+
+The demo creates an order through the API, waits until the matching change
+event appears as an object in the S3 bucket, then prints the event and the
+end-to-end latency.
+
+Try it yourself:
+
+```bash
+curl -s -X POST http://127.0.0.1:8081/orders -H 'Content-Type: application/json' \
+  -d '{"customer_id": "me", "amount_cents": 1999}'
 ```
 
 ```bash
-kubectl --context kind-streamline -n argocd get applications
+kubectl --context kind-streamline -n streaming get kafkaconnectors
 ```
 
-Expected: `root`, `platform` and `workloads` all show `Synced` and `Healthy`. `make up` already
-blocks until that is true and fails after 10 minutes.
-
-Check that the Terraform state really is in the in-cluster bucket:
+The load generator adds about 2 orders per second in the background. To pause it:
 
 ```bash
-eval "$(make -s s3-credentials)"
-curl -s --aws-sigv4 "aws:amz:us-east-1:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
-  "$AWS_ENDPOINT_URL/terraform-state?list-type=2"
+kubectl --context kind-streamline -n orders scale deploy/orders-loadgen --replicas=0
 ```
 
 ### Tear down
@@ -109,66 +139,84 @@ make down
 
 ### All targets
 
-```text
-make help
-```
-
 | Target | What it does |
 |---|---|
 | `prereqs` | Check tools, Docker and memory |
-| `up` | Cluster + S3 store + Argo CD, then wait until all apps are Synced/Healthy |
-| `down` | Delete the cluster and everything in it |
+| `up` | Cluster + S3 + images + Argo CD, then wait until all apps are Synced/Healthy |
+| `demo` | Insert an order and time how long it takes to land in S3 |
 | `status` | Nodes, Argo CD apps, unhealthy pods, S3 health |
-| `argocd-password` | Print the Argo CD admin password |
-| `s3-credentials` | Print `export` lines for the S3 credentials |
+| `down` | Delete the cluster and everything in it |
+| `images` | Rebuild our images and load them into kind |
+| `test` | orders-api unit tests |
 | `lint` | `terraform fmt`/`validate`, `helm lint`, `kustomize build`, `shellcheck` |
+| `argocd-password` | Print the Argo CD admin password |
+| `s3-credentials` | Print `export` lines for the S3 admin credentials |
 
 ## Repository layout
 
 ```text
 .
 ├── Makefile                    # entry points (make help)
-├── terraform/
-│   └── local/
-│       ├── cluster/            # stack 1: kind + SeaweedFS (local state)
-│       └── bootstrap/          # stack 2: Argo CD + root app (state in S3)
+├── terraform/local/
+│   ├── cluster/                # stack 1: kind + SeaweedFS + S3 identities (local state)
+│   └── bootstrap/              # stack 2: Argo CD + root app (state in S3)
 ├── gitops/
-│   ├── bootstrap/              # app-of-apps Helm chart -> child Applications
-│   ├── platform/               # platform components (namespaces now; operators later)
-│   └── workloads/              # our apps (namespace now; orders-api etc. later)
-├── scripts/                    # bootstrap / teardown / wait / prereq checks
+│   ├── bootstrap/              # app-of-apps Helm chart: one Application per entry, sync waves
+│   ├── platform/               # namespaces, postgres (CNPG Cluster), kafka (Kafka, topics)
+│   └── workloads/              # orders-api + loadgen, kafka-connect + connectors + RBAC
+├── apps/orders-api/            # Python service, load generator, tests, Dockerfile
+├── images/kafka-connect/       # Connect image: Strimzi + Debezium + Aiven S3 sink
+├── scripts/                    # bootstrap, teardown, build-images, demo, waits, checks
 └── docs/
     ├── architecture.md
-    ├── decisions/              # ADRs
+    ├── decisions/              # ADRs 0001–0008
     ├── runbooks/               # one per alert (Phase 4)
     └── postmortems/            # from real chaos runs (Phase 6)
 ```
 
 ## Design principles
 
-- **Zero cost, laptop-first.** Free and open-source tools only; nothing needs a credit card.
-- **Pinned versions everywhere.** No `latest` tags: charts, images, providers and
-  the kind node image (by digest) are all pinned.
-- **No secrets in git.** The S3 key and Argo CD admin password are generated at
-  bootstrap and live only in Kubernetes Secrets and git-ignored local state.
-- **Every container has requests and limits.** LimitRanges in each app namespace
-  are a safety net; Kyverno will enforce it in Phase 3.
+- **Zero cost, laptop-first.** Free and open-source tools only; nothing needs a
+  credit card. That's why the Aiven S3 sink is used instead of Confluent's.
+- **Pinned versions everywhere.** No `latest` tags: charts, images, providers,
+  the kind node image (by digest), and connector downloads (by SHA-256).
+- **No secrets in git.** Credentials are generated at bootstrap by Terraform
+  and CloudNativePG. Kafka Connect reads them at runtime through RBAC scoped
+  to two named Secrets ([ADR 0008](docs/decisions/0008-cdc-credentials.md)).
+- **Least privilege.** The S3 sink's identity can only touch its own bucket.
+  App pods run as non-root with read-only root filesystems.
+- **Every container has requests and limits.** LimitRanges are a safety net;
+  Kyverno will enforce it in Phase 3.
 - **Idempotent scripts** with `set -euo pipefail`.
 
 ## Troubleshooting
 
-**Port 8080 or 8333 already in use.** Override the host ports:
+**Port 8080, 8081 or 8333 already in use.** Override the host ports:
 
 ```bash
-export TF_VAR_argocd_host_port=18080 TF_VAR_s3_host_port=18333
+export TF_VAR_argocd_host_port=18080 TF_VAR_orders_api_host_port=18081 TF_VAR_s3_host_port=18333
 ```
 
-`make up` points the bootstrap stack's S3 backend at whichever port you choose.
+`make up` points the S3 backend at the chosen port. Run `make demo` with
+`ORDERS_API_URL=http://127.0.0.1:18081`.
+
+**`make up` times out with apps `Progressing`.** It's usually memory. Check
+`kubectl --context kind-streamline get pods -A` for `Pending` or
+`OOMKilled` pods, and give Docker/WSL more memory.
+
+**A connector is not Ready.**
+
+```bash
+kubectl --context kind-streamline -n streaming get kafkaconnector orders-postgres-source -o yaml
+```
+
+The status shows the task error. Connectors restart themselves with backoff.
 
 **kubelet fails with "kubelet is configured to not run on a host using cgroup v1".**
-Kubernetes 1.35+ refuses cgroup v1 by default. `make prereqs` warns when it sees a
-cgroup v1 host. Upgrading the host to cgroup v2 is the real fix. To opt in
-anyway, create a git-ignored `terraform/local/cluster/host.auto.tfvars`:
+Kubernetes 1.35+ refuses cgroup v1 by default. `make prereqs` warns when it
+sees a cgroup v1 host. Upgrading the host to cgroup v2 is the real fix (on
+WSL: `wsl --update`). To opt in anyway, create a git-ignored
+`terraform/local/cluster/host.auto.tfvars`:
 
 ```hcl
 extra_kubeadm_config_patches = ["kind: KubeletConfiguration\nfailCgroupV1: false\n"]
@@ -184,21 +232,23 @@ extra_containerd_config_patches = ["[plugins.\"io.containerd.grpc.v1.cri\"]\n  r
 **Argo CD apps stuck in `Unknown` / `ComparisonError`.** Argo CD can't fetch the
 revision. Check that your branch is pushed, or set `GITOPS_REVISION=main make up`.
 
-**Behind a corporate proxy.** Pass extra Argo CD Helm values through the
-`argocd_extra_values` variable of `terraform/local/bootstrap`, for example
-`repoServer.env` with `HTTPS_PROXY`.
+**Behind a TLS-intercepting corporate proxy.** For image builds, set
+`EXTRA_CA_BUNDLE=/path/to/ca.pem`. For Argo CD, pass extra Helm values (for
+example `repoServer.env` with `HTTPS_PROXY`) through the `argocd_extra_values`
+variable of `terraform/local/bootstrap`.
 
 ## Results
 
-Numbers are filled in only from real runs.
+Numbers come only from real runs. All of them were measured on a Linux VM with
+4 vCPU / 16 GB on 2026-11-30, unless noted otherwise.
 
-| Metric | Value | Measured on |
-|---|---|---|
-| `make up` from scratch → all apps Synced/Healthy | 101 s (images pre-cached) | Linux VM, 4 vCPU / 16 GB, 2026-11-30 |
-| `make up` re-run (no changes) | 7 s, 0 resources changed | same |
-| `make down` | 15 s | same |
-| Memory of the 3 kind nodes after Phase 1 | ~1.9 GiB (`docker stats`) | same |
-| Argo CD self-heal of a deleted object | ~2 s | same |
-| `make up` from scratch on a laptop (cold image pulls) | TODO(measure) | |
-| CDC end-to-end lag p99 | TODO(measure) (Phase 4) | |
-| DR restore RTO | TODO(measure) (Phase 6) | |
+| Metric | Value |
+|---|---|
+| `make up` from scratch → all 8 apps Synced/Healthy (Phase 2, images pre-cached) | 332 s |
+| `make up` re-run (no changes) | 41 s, 0 resources changed |
+| End-to-end latency, API insert → object in S3 (`make demo`, 6 runs) | 4.1–10.3 s, which fits the 10 s sink commit interval |
+| Memory of the 3 kind nodes, full Phase 2 with load running | ~6.1 GiB (`docker stats`) |
+| Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
+| `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
+| CDC lag p99 under sustained load | TODO(measure) (Phase 4) |
+| DR restore RTO | TODO(measure) (Phase 6) |

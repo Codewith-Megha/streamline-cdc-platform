@@ -16,14 +16,20 @@ or the app-of-apps pattern.
   exactly **one** `Application`: `root`, from a tiny local chart
   (`terraform/local/bootstrap/charts/root-app`).
 - `root` points at `gitops/bootstrap`, a Helm chart that renders one child
-  `Application` per area (`platform`, `workloads`), ordered by sync waves.
+  `Application` per entry in its `values.yaml`. An entry is either a directory
+  in this repo or an upstream Helm chart (the operators, from OCI registries).
+- Sync waves order the children: namespaces → operators → data services
+  (Postgres, Kafka) → workloads. A custom Application health check (in the
+  Argo CD values) makes each wave wait until the previous one is Healthy.
+  Without it, Argo CD would not wait for child apps.
 - `repoURL` and `revision` flow from Terraform → `root` → every child, so
   `make up` on a feature branch makes the whole platform track that branch.
 - All apps use automated sync with `prune` and `selfHeal`.
 
 ## Consequences
-- **+** Adding a component is a git change: add a directory and an entry in
-  `gitops/bootstrap/values.yaml`. No Terraform change is needed.
+- **+** Adding a component is a git change: add a directory (or a chart
+  reference) and an entry in `gitops/bootstrap/values.yaml`. No Terraform
+  change is needed.
 - **+** Drift is corrected automatically (`selfHeal`).
 - **+** The root app is created in a separate Helm release after Argo CD, so the
   Application CRD is already registered when the first Application is created.
