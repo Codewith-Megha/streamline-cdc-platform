@@ -56,8 +56,8 @@ More detail, including the target data path, is in
 | make, git, curl | any recent | your OS package manager |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-Give Docker **at least 8 GB of RAM**. Phase 1 alone needs much less;
-TODO(measure) footprint on a laptop.
+Give Docker **at least 8 GB of RAM**. Phase 1 alone uses about 1.9 GiB (see
+[Results](#results)); later phases add Kafka, Postgres and monitoring.
 
 ```bash
 make prereqs   # checks tool versions, that Docker is running, and free RAM
@@ -192,9 +192,13 @@ revision. Check that your branch is pushed, or set `GITOPS_REVISION=main make up
 
 Numbers are filled in only from real runs.
 
-| Metric | Value |
-|---|---|
-| `make up` from scratch (laptop) | TODO(measure) |
-| Cluster memory after Phase 1 (laptop) | TODO(measure) |
-| CDC end-to-end lag p99 | TODO(measure) (Phase 4) |
-| DR restore RTO | TODO(measure) (Phase 6) |
+| Metric | Value | Measured on |
+|---|---|---|
+| `make up` from scratch → all apps Synced/Healthy | 101 s (images pre-cached) | Linux VM, 4 vCPU / 16 GB, 2026-11-30 |
+| `make up` re-run (no changes) | 7 s, 0 resources changed | same |
+| `make down` | 15 s | same |
+| Memory of the 3 kind nodes after Phase 1 | ~1.9 GiB (`docker stats`) | same |
+| Argo CD self-heal of a deleted object | ~2 s | same |
+| `make up` from scratch on a laptop (cold image pulls) | TODO(measure) | |
+| CDC end-to-end lag p99 | TODO(measure) (Phase 4) | |
+| DR restore RTO | TODO(measure) (Phase 6) | |

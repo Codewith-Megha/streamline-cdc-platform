@@ -28,12 +28,12 @@ while :; do
   if [ -n "${status}" ] && grep -vq ' Synced Healthy$' <<<"${status}"; then ok=0; fi
 
   if [ "${ok}" -eq 1 ]; then
-    echo "${status}" | column -t
+    echo "${status}" | awk '{ printf "  %-12s %-10s %s\n", $1, $2, $3 }'
     log "All Argo CD applications are Synced and Healthy"
     exit 0
   fi
   if [ "$(date +%s)" -ge "${deadline}" ]; then
-    echo "${status}" | column -t >&2
+    echo "${status}" | awk '{ printf "  %-12s %-10s %s\n", $1, $2, $3 }' >&2
     k get applications.argoproj.io -o \
       jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.conditions[*].message}{"\n"}{end}' >&2 || true
     die "timed out waiting for Argo CD"
