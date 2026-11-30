@@ -38,6 +38,10 @@ for _ in $(seq 1 60); do
 done
 curl -fsS -o /dev/null "${s3_endpoint}/healthz" || die "S3 endpoint did not become ready"
 
+# Our own images (orders-api, Kafka Connect) are built locally and loaded into
+# kind until Phase 3 publishes signed images to GHCR.
+"${REPO_ROOT}/scripts/build-images.sh"
+
 log "Stack 2/2: Argo CD + root app (terraform/local/bootstrap, state in S3), tracking '${GITOPS_REVISION}'"
 # -reconfigure: the backend's bucket is recreated whenever the cluster is, so
 # never try to migrate state from a previous cluster's backend.
@@ -56,4 +60,7 @@ $(log "Platform is up")
   kubectl context : ${KUBE_CONTEXT}
   Argo CD UI      : http://127.0.0.1:8080  (user: admin, password: make argocd-password)
   S3 endpoint     : ${s3_endpoint}  (credentials: make s3-credentials)
+  orders-api      : http://127.0.0.1:8081/docs
+
+  Next: make demo   (insert an order, wait for it to land in the S3 bucket)
 MSG

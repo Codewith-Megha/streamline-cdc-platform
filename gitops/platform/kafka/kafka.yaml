@@ -1,0 +1,63 @@
+# Kafka in KRaft mode (no ZooKeeper), managed by Strimzi.
+#
+# Three nodes, each acting as both controller and broker ("dual role"). This
+# keeps the real replication semantics (RF=3, min.insync.replicas=2: one node
+# can fail without losing writes) while fitting a 16 GB laptop. Production
+# would split controllers from brokers. The 8 GB lite profile (Phase 5) drops
+# to a single node.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  replicas: 3
+  roles: [controller, broker]
+  storage:
+    type: persistent-claim
+    size: 5Gi
+    class: standard
+    deleteClaim: true # local lab: drop data with the cluster
+  resources:
+    requests: { cpu: 200m, memory: 768Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  jvmOptions:
+    # Fixed heap well under the container limit, leaving room for page cache
+    # and off-heap buffers.
+    "-Xms": 384m
+    "-Xmx": 384m
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: cdc
+spec:
+  kafka:
+    version: 4.3.2
+    listeners:
+      # In-cluster only, plaintext. TLS + SCRAM listeners are a production
+      # hardening step; Kafka is not exposed outside the cluster here.
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    config:
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      # Topics are declared as KafkaTopic resources (topics.yaml), not created
+      # by accident on first use.
+      auto.create.topics.enable: false
+      log.retention.hours: 72
+  entityOperator:
+    topicOperator:
+      resources:
+        requests: { cpu: 50m, memory: 192Mi }
+        limits: { cpu: 500m, memory: 256Mi }
+    userOperator:
+      resources:
+        requests: { cpu: 50m, memory: 192Mi }
+        limits: { cpu: 500m, memory: 256Mi }

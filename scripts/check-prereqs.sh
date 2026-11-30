@@ -31,6 +31,9 @@ check terraform 1.9.0  "$(terraform version 2>/dev/null | ver || true)"
 check git       2.30   "$(git --version 2>/dev/null | ver || true)"
 check curl      7.0    "$(curl --version 2>/dev/null | ver || true)"
 check make      3.81   "$(make --version 2>/dev/null | ver || true)"
+check bash      4.4    "${BASH_VERSION%%(*}"   # macOS ships 3.2: brew install bash
+check jq        1.6    "$(jq --version 2>/dev/null | ver || true)"
+check python3   3.9    "$(python3 --version 2>/dev/null | ver || true)"
 
 log "Optional tools (used by 'make lint')"
 for t in helm shellcheck; do

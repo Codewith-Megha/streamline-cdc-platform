@@ -1,0 +1,46 @@
+# Postgres for orders-api, managed by CloudNativePG.
+#
+# CloudNativePG generates the application credentials in the Secret
+# `orders-db-app` (keys: username, password, uri, ...). orders-api reads the
+# `uri` key, and Kafka Connect (Debezium) reads username/password through
+# Strimzi's KubernetesSecretConfigProvider. No password ever appears in git.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: orders-db
+spec:
+  # One instance keeps the laptop footprint small. Production would run 3
+  # (primary + 2 replicas) with synchronous replication; Phase 6 adds chaos
+  # tests around failover.
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-202611230809-minimal-trixie
+
+  postgresql:
+    parameters:
+      # Logical decoding is required by Debezium (pgoutput plugin).
+      wal_level: logical
+      max_replication_slots: "10"
+      max_wal_senders: "10"
+      # Cap WAL kept for a stalled replication slot, so a stuck connector
+      # cannot fill the disk. Debezium must re-snapshot if this is exceeded.
+      max_slot_wal_keep_size: "1GB"
+      shared_buffers: 128MB
+
+  bootstrap:
+    initdb:
+      database: orders
+      owner: orders
+      # Debezium connects as the application owner. It needs REPLICATION to
+      # open a logical replication slot, and owning the table lets it create
+      # the publication. A dedicated least-privilege CDC role is a planned
+      # hardening step (see docs/decisions/0008-cdc-credentials.md).
+      postInitApplicationSQL:
+        - ALTER ROLE orders WITH REPLICATION
+
+  storage:
+    size: 2Gi
+    storageClass: standard
+
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }

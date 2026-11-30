@@ -30,6 +30,12 @@ resource "kind_cluster" "this" {
         protocol       = "TCP"
       }
       extra_port_mappings {
+        container_port = 30081 # orders-api (Phase 2)
+        host_port      = var.orders_api_host_port
+        listen_address = "127.0.0.1"
+        protocol       = "TCP"
+      }
+      extra_port_mappings {
         container_port = 30333 # SeaweedFS S3 API
         host_port      = var.s3_host_port
         listen_address = "127.0.0.1"

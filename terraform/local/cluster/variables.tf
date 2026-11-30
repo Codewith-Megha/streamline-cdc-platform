@@ -28,6 +28,12 @@ variable "argocd_host_port" {
   default     = 8080
 }
 
+variable "orders_api_host_port" {
+  description = "Host port on 127.0.0.1 that forwards to orders-api (NodePort 30081)."
+  type        = number
+  default     = 8081
+}
+
 variable "s3_host_port" {
   description = "Host port on 127.0.0.1 that forwards to the SeaweedFS S3 API (NodePort 30333)."
   type        = number
@@ -43,7 +49,7 @@ variable "seaweedfs_image" {
 variable "s3_buckets" {
   description = "Buckets SeaweedFS creates on startup if they do not exist."
   type        = list(string)
-  default     = ["terraform-state"]
+  default     = ["terraform-state", "cdc-events"]
 }
 
 variable "s3_storage_size" {

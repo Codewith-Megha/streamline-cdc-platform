@@ -21,11 +21,23 @@ resource "kubernetes_namespace_v1" "storage" {
   }
 }
 
-# The secret key is generated at bootstrap and only ever lives in the local
-# Terraform state and in a Kubernetes Secret, never in git.
+# Secret keys are generated at bootstrap and only ever live in the local
+# Terraform state and in Kubernetes Secrets, never in git.
 resource "random_password" "s3_secret_key" {
   length  = 40
   special = false
+}
+
+resource "random_password" "s3_kafka_connect_secret_key" {
+  length  = 40
+  special = false
+}
+
+locals {
+  # Least-privilege identity for the Kafka Connect S3 sink: it can only read,
+  # write and list its own bucket. SeaweedFS scopes actions as "<Action>:<bucket>".
+  s3_kafka_connect_access_key_id = "kafka-connect"
+  s3_kafka_connect_bucket        = "cdc-events"
 }
 
 resource "kubernetes_secret_v1" "s3_config" {
@@ -35,19 +47,46 @@ resource "kubernetes_secret_v1" "s3_config" {
     labels    = local.s3_labels
   }
 
-  # SeaweedFS identity file: one admin identity for platform tooling.
-  # Least-privilege identities per consumer (Kafka Connect, Velero) come in later phases.
+  # SeaweedFS identity file: one admin identity for platform tooling (Terraform
+  # state, operators) and one scoped identity per consumer.
   data = {
     "s3.json" = jsonencode({
-      identities = [{
-        name = local.s3_access_key_id
-        credentials = [{
-          accessKey = local.s3_access_key_id
-          secretKey = random_password.s3_secret_key.result
-        }]
-        actions = ["Admin", "Read", "Write", "List", "Tagging"]
-      }]
+      identities = [
+        {
+          name = local.s3_access_key_id
+          credentials = [{
+            accessKey = local.s3_access_key_id
+            secretKey = random_password.s3_secret_key.result
+          }]
+          actions = ["Admin", "Read", "Write", "List", "Tagging"]
+        },
+        {
+          name = local.s3_kafka_connect_access_key_id
+          credentials = [{
+            accessKey = local.s3_kafka_connect_access_key_id
+            secretKey = random_password.s3_kafka_connect_secret_key.result
+          }]
+          actions = [for a in ["Read", "Write", "List"] : "${a}:${local.s3_kafka_connect_bucket}"]
+        },
+      ]
     })
+  }
+}
+
+# Credentials Kafka Connect reads at runtime through Strimzi's
+# KubernetesSecretConfigProvider (gitops/workloads/kafka-connect grants it
+# read access to this one Secret). Nothing is copied into git or other namespaces.
+resource "kubernetes_secret_v1" "s3_kafka_connect" {
+  metadata {
+    name      = "s3-kafka-connect"
+    namespace = kubernetes_namespace_v1.storage.metadata[0].name
+    labels    = local.s3_labels
+  }
+  data = {
+    "access-key-id"     = local.s3_kafka_connect_access_key_id
+    "secret-access-key" = random_password.s3_kafka_connect_secret_key.result
+    "bucket"            = local.s3_kafka_connect_bucket
+    "endpoint"          = "http://seaweedfs-s3.${local.s3_namespace}.svc.cluster.local:8333"
   }
 }
 

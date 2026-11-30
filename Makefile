@@ -10,6 +10,9 @@ KUBE_CONTEXT := kind-$(CLUSTER_NAME)
 export CLUSTER_NAME
 
 TF_DIRS := terraform/local/cluster terraform/local/bootstrap
+KUSTOMIZE_DIRS := $(shell find gitops -name kustomization.yaml -exec dirname {} \;)
+APP_DIR := apps/orders-api
+VENV := $(APP_DIR)/.venv
 TF_CLUSTER := terraform -chdir=terraform/local/cluster
 
 .PHONY: help
@@ -27,6 +30,23 @@ up: prereqs ## Create the cluster, object store and Argo CD; wait until everythi
 .PHONY: down
 down: ## Delete the cluster and everything in it
 	@scripts/teardown.sh
+
+.PHONY: demo
+demo: ## Insert an order and time how long it takes to land in the S3 bucket
+	@scripts/demo.sh
+
+.PHONY: images
+images: ## Build our images (orders-api, Kafka Connect) and load them into kind
+	@scripts/build-images.sh
+
+.PHONY: test
+test: $(VENV)/.installed ## Run the orders-api unit tests
+	cd $(APP_DIR) && .venv/bin/python -m pytest -q tests
+
+$(VENV)/.installed: $(APP_DIR)/requirements.txt $(APP_DIR)/requirements-dev.txt
+	python3 -m venv $(VENV)
+	$(VENV)/bin/pip install -q -r $(APP_DIR)/requirements-dev.txt
+	touch $@
 
 .PHONY: status
 status: ## Show nodes, Argo CD apps and unhealthy pods
@@ -56,7 +76,6 @@ lint: ## Static checks: terraform fmt/validate, helm lint, kustomize build, shel
 		helm lint terraform/local/bootstrap/charts/root-app --set repoURL=https://example.invalid; \
 		helm lint gitops/bootstrap --set repoURL=https://example.invalid; \
 	else echo "helm not installed: skipping helm lint"; fi
-	kubectl kustomize gitops/platform >/dev/null
-	kubectl kustomize gitops/workloads >/dev/null
+	@for d in $(KUSTOMIZE_DIRS); do echo "kustomize build $$d"; kubectl kustomize $$d >/dev/null; done
 	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh; \
 	else echo "shellcheck not installed: skipping"; fi

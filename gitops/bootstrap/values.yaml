@@ -1,15 +1,65 @@
 # repoURL and revision are injected by the root Application
-# (terraform/local/bootstrap/charts/root-app), so every child app tracks the
-# same repo and branch as the root.
+# (terraform/local/bootstrap/charts/root-app), so every app that reads from
+# this repo tracks the same branch as the root.
 repoURL: ""
 revision: main
 
-# One Application per directory. Lower sync waves sync first: platform
-# (operators, namespaces) must be in place before workloads that use them.
+# One Argo CD Application per entry. Each entry has either:
+#   path:  a directory in this repo (plain YAML or kustomize), or
+#   chart: an upstream Helm chart, with optional inline `values`.
+#
+# Sync waves run in order, and each wave waits until the previous wave's apps
+# are Healthy (see the Application health check in
+# terraform/local/bootstrap/values/argocd.yaml). Order matters because the
+# operators install the CRDs that the later waves use.
 apps:
-  - name: platform
-    path: gitops/platform
+  # --- wave 0: namespaces and guardrails ---------------------------------
+  - name: namespaces
+    namespace: default
+    path: gitops/platform/namespaces
     syncWave: "0"
-  - name: workloads
-    path: gitops/workloads
-    syncWave: "10"
+
+  # --- wave 1: operators -------------------------------------------------
+  - name: cnpg-operator
+    namespace: cnpg-system
+    syncWave: "1"
+    chart:
+      repoURL: ghcr.io/cloudnative-pg/charts # OCI registry
+      name: cloudnative-pg
+      version: 0.29.2 # CloudNativePG 1.30.2
+    values:
+      resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { cpu: 500m, memory: 256Mi }
+  - name: strimzi-operator
+    namespace: streaming
+    syncWave: "1"
+    chart:
+      repoURL: quay.io/strimzi-helm # OCI registry
+      name: strimzi-kafka-operator
+      version: 1.3.1
+    values:
+      # Watches only its own namespace (streaming).
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { cpu: "1", memory: 384Mi }
+
+  # --- wave 2: stateful data services ------------------------------------
+  - name: postgres
+    namespace: orders
+    path: gitops/platform/postgres
+    syncWave: "2"
+  - name: kafka
+    namespace: streaming
+    path: gitops/platform/kafka
+    syncWave: "2"
+
+  # --- wave 3: our workloads ---------------------------------------------
+  - name: orders-api
+    namespace: orders
+    path: gitops/workloads/orders-api
+    syncWave: "3"
+  - name: kafka-connect
+    namespace: streaming
+    path: gitops/workloads/kafka-connect
+    syncWave: "3"
