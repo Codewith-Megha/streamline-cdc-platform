@@ -1,17 +1,29 @@
-# Namespaces for the data path (Phase 2). Created centrally so labels and
-# guardrails are consistent and do not depend on each operator's chart.
+# Namespaces are created centrally so labels and guardrails are consistent and
+# don't depend on each chart. Pod Security Admission: enforce "baseline",
+# warn on anything that isn't "restricted".
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: data # CloudNativePG Postgres
+  name: orders # orders-api, load generator, and its Postgres cluster
   labels:
     app.kubernetes.io/part-of: streamline-cdc-platform
-    platform.streamline.dev/tier: data
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: streaming # Strimzi Kafka + Kafka Connect
+  name: streaming # Strimzi operator, Kafka, Kafka Connect
   labels:
     app.kubernetes.io/part-of: streamline-cdc-platform
-    platform.streamline.dev/tier: data
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cnpg-system # CloudNativePG operator
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted

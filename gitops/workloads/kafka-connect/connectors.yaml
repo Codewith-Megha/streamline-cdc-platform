@@ -1,0 +1,61 @@
+# Source: Postgres WAL -> Kafka, via Debezium logical decoding (pgoutput).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: orders-postgres-source
+  namespace: streaming
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  tasksMax: 1 # a Postgres replication slot has exactly one reader
+  # Restart failed connectors/tasks with backoff. For example, at first start the
+  # `orders` table only exists once orders-api has run its schema migration.
+  autoRestart:
+    enabled: true
+  config:
+    database.hostname: orders-db-rw.orders.svc.cluster.local
+    database.port: 5432
+    database.dbname: orders
+    database.user: ${secrets:orders/orders-db-app:username}
+    database.password: ${secrets:orders/orders-db-app:password}
+    topic.prefix: cdc # -> topic cdc.public.orders
+    plugin.name: pgoutput # built into Postgres, no extension needed
+    slot.name: debezium_orders
+    publication.name: dbz_orders
+    publication.autocreate.mode: filtered # publication covers only the included tables
+    table.include.list: public.orders
+    snapshot.mode: initial # copy existing rows once, then stream changes
+    # The S3 sink has no use for Kafka tombstones (null values) after deletes.
+    tombstones.on.delete: false
+---
+# Sink: Kafka -> S3 (SeaweedFS), as gzipped JSON Lines.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: orders-s3-sink
+  namespace: streaming
+  labels:
+    strimzi.io/cluster: cdc
+spec:
+  class: io.aiven.kafka.connect.s3.AivenKafkaConnectS3SinkConnector
+  tasksMax: 1
+  autoRestart:
+    enabled: true
+  config:
+    topics: cdc.public.orders
+    aws.s3.endpoint: ${secrets:storage/s3-kafka-connect:endpoint}
+    aws.s3.bucket.name: ${secrets:storage/s3-kafka-connect:bucket}
+    aws.s3.region: us-east-1 # required by the SDK; SeaweedFS ignores it
+    aws.access.key.id: ${secrets:storage/s3-kafka-connect:access-key-id}
+    aws.secret.access.key: ${secrets:storage/s3-kafka-connect:secret-access-key}
+    # One object per partition per commit (offset.flush.interval.ms), laid
+    # out by topic, day and hour (UTC, Hive-style), e.g.
+    #   cdc.public.orders/dt=2026-12-01/hr=09/00001-00000000000000000042.jsonl.gz
+    file.name.template: "{{topic}}/dt={{timestamp:unit=yyyy}}-{{timestamp:unit=MM}}-{{timestamp:unit=dd}}/hr={{timestamp:unit=HH}}/{{partition:padding=true}}-{{start_offset:padding=true}}.jsonl.gz"
+    file.compression.type: gzip
+    format.output.type: jsonl
+    # Each line holds the Kafka key, offset and timestamp alongside the
+    # Debezium change event (before/after/op/source).
+    format.output.fields: key,value,offset,timestamp
+    format.output.envelope: true

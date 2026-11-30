@@ -1,0 +1,69 @@
+"""HTTP API. Run with: uvicorn orders_api.main:app"""
+
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Response, status
+
+from . import __version__
+from .db import OrderRepository, PostgresRepository
+from .models import Order, OrderIn, StatusUpdate
+
+
+def create_app(repo: OrderRepository) -> FastAPI:
+    """Build the app around a repository, so tests can pass an in-memory fake."""
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if isinstance(repo, PostgresRepository):
+            repo.open()
+        yield
+        if isinstance(repo, PostgresRepository):
+            repo.close()
+
+    app = FastAPI(title="orders-api", version=__version__, lifespan=lifespan)
+
+    @app.get("/healthz")
+    def healthz() -> dict:
+        """Liveness: the process is up. Never touches the database."""
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz(response: Response) -> dict:
+        """Readiness: the database answers."""
+        if repo.ping():
+            return {"status": "ready"}
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "database unavailable"}
+
+    @app.post("/orders", status_code=status.HTTP_201_CREATED)
+    def create_order(order: OrderIn) -> Order:
+        return repo.create(order)
+
+    @app.get("/orders/{order_id}")
+    def get_order(order_id: int) -> Order:
+        found = repo.get(order_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="order not found")
+        return found
+
+    @app.patch("/orders/{order_id}")
+    def update_order(order_id: int, update: StatusUpdate) -> Order:
+        found = repo.update_status(order_id, update.status)
+        if found is None:
+            raise HTTPException(status_code=404, detail="order not found")
+        return found
+
+    return app
+
+
+def _app_from_env() -> FastAPI:
+    # DATABASE_URL comes from the `uri` key of the Secret CloudNativePG generates.
+    return create_app(PostgresRepository(os.environ["DATABASE_URL"]))
+
+
+# Module-level app for uvicorn; built lazily so importing in tests needs no env.
+def __getattr__(name: str):
+    if name == "app":
+        return _app_from_env()
+    raise AttributeError(name)

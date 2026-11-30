@@ -10,3 +10,7 @@ context, decision, consequences. A superseded record is kept and marked, not del
 | [0002](0002-seaweedfs-instead-of-minio.md) | SeaweedFS instead of MinIO for S3-compatible storage | Accepted |
 | [0003](0003-terraform-state-layout.md) | Two Terraform stacks; S3 backend in the cluster after bootstrap | Accepted |
 | [0004](0004-argocd-app-of-apps.md) | Argo CD app-of-apps, rendered as a Helm chart | Accepted |
+| [0005](0005-strimzi-kafka-kraft.md) | Strimzi for Kafka, in KRaft mode with three dual-role nodes | Accepted |
+| [0006](0006-cloudnativepg.md) | CloudNativePG for Postgres | Accepted |
+| [0007](0007-kafka-connect-image-and-connectors.md) | Kafka Connect image: Debezium source, Aiven S3 sink, JSON | Accepted |
+| [0008](0008-cdc-credentials.md) | How the CDC pipeline gets its credentials | Accepted |
