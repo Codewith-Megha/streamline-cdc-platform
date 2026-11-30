@@ -1,0 +1,12 @@
+# Architecture Decision Records
+
+Short records of the decisions that shape this platform, in the
+[Michael Nygard format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions):
+context, decision, consequences. A superseded record is kept and marked, not deleted.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-kind-for-local-kubernetes.md) | kind for the local Kubernetes cluster | Accepted |
+| [0002](0002-seaweedfs-instead-of-minio.md) | SeaweedFS instead of MinIO for S3-compatible storage | Accepted |
+| [0003](0003-terraform-state-layout.md) | Two Terraform stacks; S3 backend in the cluster after bootstrap | Accepted |
+| [0004](0004-argocd-app-of-apps.md) | Argo CD app-of-apps, rendered as a Helm chart | Accepted |

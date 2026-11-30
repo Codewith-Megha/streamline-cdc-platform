@@ -1,0 +1,7 @@
+# Platform components. Phase 1 only lays down the namespaces and their default
+# resource guardrails; later phases add strimzi, cnpg, keda, kyverno,
+# monitoring, velero and chaos-mesh as child directories here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces
