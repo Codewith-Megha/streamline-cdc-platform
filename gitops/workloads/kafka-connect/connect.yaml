@@ -1,0 +1,44 @@
+# Kafka Connect cluster running our image (images/kafka-connect): the Strimzi
+# Kafka image plus the Debezium Postgres source and Aiven S3 sink plugins.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnect
+metadata:
+  name: cdc
+  namespace: streaming
+  annotations:
+    # Connectors are managed as KafkaConnector resources (connectors.yaml),
+    # i.e. GitOps, not through Connect's REST API.
+    strimzi.io/use-connector-resources: "true"
+spec:
+  version: 4.3.2
+  replicas: 1
+  image: ghcr.io/codewith-megha/streamline-kafka-connect:0.1.0
+  bootstrapServers: cdc-kafka-bootstrap:9092
+  groupId: cdc-connect
+  configStorageTopic: connect-configs
+  offsetStorageTopic: connect-offsets
+  statusStorageTopic: connect-status
+  config:
+    config.storage.replication.factor: 3
+    offset.storage.replication.factor: 3
+    status.storage.replication.factor: 3
+    # Plain JSON without embedded schemas: readable objects in S3. A schema
+    # registry (Avro/Protobuf) is the production choice; see ADR 0007.
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: false
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable: false
+    # How often sink connectors commit (the S3 sink writes a file on each
+    # commit). Bounds how stale S3 can be, so it is the main knob for the
+    # replication-lag SLO (Phase 4). The default is 60 s.
+    offset.flush.interval.ms: 10000
+    # Resolve ${secrets:<namespace>/<secret>:<key>} in connector configs from
+    # Kubernetes Secrets at runtime. Access is limited by rbac.yaml.
+    config.providers: secrets
+    config.providers.secrets.class: io.strimzi.kafka.KubernetesSecretConfigProvider
+  resources:
+    requests: { cpu: 250m, memory: 768Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  jvmOptions:
+    "-Xms": 512m
+    "-Xmx": 512m

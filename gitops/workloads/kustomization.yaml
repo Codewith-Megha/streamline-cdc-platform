@@ -1,6 +1,0 @@
-# Our own applications. Phase 2 adds orders-api, the load generator,
-# Kafka Connect and the connectors here.
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - namespace.yaml

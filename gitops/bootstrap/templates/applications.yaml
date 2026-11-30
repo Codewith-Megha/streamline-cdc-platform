@@ -12,15 +12,37 @@ metadata:
 spec:
   project: default
   source:
+  {{- if .chart }}
+    repoURL: {{ .chart.repoURL }}
+    chart: {{ .chart.name }}
+    targetRevision: {{ .chart.version | quote }}
+    {{- with .values }}
+    helm:
+      valuesObject:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+  {{- else }}
     repoURL: {{ required "repoURL is required" $.Values.repoURL | quote }}
     targetRevision: {{ $.Values.revision | quote }}
-    path: {{ .path }}
+    path: {{ required "each app needs a path or a chart" .path }}
+  {{- end }}
   destination:
     server: https://kubernetes.default.svc
+    namespace: {{ .namespace }}
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
     syncOptions:
+      # Server-side apply: needed for large CRDs (CloudNativePG, Strimzi)
+      # that exceed the client-side last-applied annotation limit.
       - ServerSideApply=true
+      - CreateNamespace=true
+    # Resources that wait on CRDs or on other components converge on retry.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
 {{- end }}
