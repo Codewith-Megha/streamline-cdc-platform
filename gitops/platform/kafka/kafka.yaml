@@ -52,6 +52,13 @@ spec:
       # by accident on first use.
       auto.create.topics.enable: false
       log.retention.hours: 72
+    # Expose broker JMX metrics on port 9404 (scraped by a PodMonitor in observability/).
+    metricsConfig:
+      type: jmxPrometheusExporter
+      valueFrom:
+        configMapKeyRef:
+          name: kafka-metrics
+          key: kafka-metrics-config.yml
   entityOperator:
     topicOperator:
       resources:

@@ -1,0 +1,72 @@
+# JMX -> Prometheus mapping for Kafka Connect: connector/task status and
+# throughput, plus Debezium's streaming metrics (how far behind Postgres it is).
+# Patterns are matched against "domain<bean properties><>attribute: value", so
+# ending a pattern with "attribute:" matches that attribute exactly.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-connect-metrics
+  namespace: streaming
+data:
+  connect-metrics-config.yml: |
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    rules:
+      # Connector and task state as labels (1 for the current state)
+      - pattern: 'kafka.connect<type=connector-metrics, connector=(.+)><>status: ([a-z-]+)'
+        name: kafka_connect_connector_status
+        value: 1
+        labels:
+          connector: "$1"
+          status: "$2"
+        type: GAUGE
+      - pattern: 'kafka.connect<type=connector-task-metrics, connector=(.+), task=(.+)><>status: ([a-z-]+)'
+        name: kafka_connect_connector_task_status
+        value: 1
+        labels:
+          connector: "$1"
+          task: "$2"
+          status: "$3"
+        type: GAUGE
+      # Source/sink throughput
+      - pattern: kafka.connect<type=source-task-metrics, connector=(.+), task=(.+)><>(source-record-poll-total|source-record-write-total)
+        name: kafka_connect_source_task_$3
+        labels:
+          connector: "$1"
+          task: "$2"
+        type: COUNTER
+      - pattern: kafka.connect<type=sink-task-metrics, connector=(.+), task=(.+)><>(sink-record-read-total|sink-record-send-total|offset-commit-completion-total)
+        name: kafka_connect_sink_task_$3
+        labels:
+          connector: "$1"
+          task: "$2"
+        type: COUNTER
+      - pattern: kafka.connect<type=task-error-metrics, connector=(.+), task=(.+)><>(total-record-errors|total-record-failures)
+        name: kafka_connect_task_error_$3
+        labels:
+          connector: "$1"
+          task: "$2"
+        type: COUNTER
+      # Consumer lag of sink tasks (records behind the end of each partition),
+      # from the sink's own Kafka consumer. Client ids: connector-consumer-<connector>-<task>.
+      # The consumer also reports a legacy copy with "." replaced by "_" in
+      # the topic name; requiring a "." keeps only the real topic name.
+      - pattern: 'kafka.consumer<type=consumer-fetch-manager-metrics, client-id=connector-consumer-(.+)-([0-9]+), topic=([^,]*\.[^,]*), partition=([0-9]+)><>records-lag:'
+        name: kafka_connect_sink_consumer_records_lag
+        labels:
+          connector: "$1"
+          task: "$2"
+          topic: "$3"
+          partition: "$4"
+        type: GAUGE
+      # Debezium (Postgres) streaming: lag behind the source and connectivity
+      - pattern: 'debezium.([^:]+)<type=connector-metrics, context=streaming, server=([^>]+)><>(MilliSecondsBehindSource|MilliSecondsSinceLastEvent|TotalNumberOfEventsSeen|QueueRemainingCapacity):'
+        name: debezium_$1_streaming_$3
+        labels:
+          server: "$2"
+        type: GAUGE
+      - pattern: 'debezium.([^:]+)<type=connector-metrics, context=streaming, server=([^>]+)><>Connected'
+        name: debezium_$1_streaming_connected
+        type: GAUGE
+        labels:
+          server: "$2"

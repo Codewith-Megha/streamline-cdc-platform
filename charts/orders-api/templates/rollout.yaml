@@ -28,6 +28,10 @@ spec:
         - analysis:
             templates:
               - templateName: {{ include "orders-api.name" $ }}-smoke-test
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
         {{- end }}
         {{- else }}
         - {{- toYaml . | nindent 10 }}

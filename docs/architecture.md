@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: **Phase 3 (CI/CD & supply chain)** is done. Components from later
+> Status: **Phase 4 (observability & SLOs)** is done. Components from later
 > phases are marked *planned* and are not in the repo yet.
 
 ## Data path
@@ -31,6 +31,36 @@ old row for updates.
 
 Objects are stored as `s3://cdc-events/cdc.public.orders/dt=YYYY-MM-DD/hr=HH/<partition>-<start offset>.jsonl.gz`
 (Hive-style partitions, in UTC).
+
+## Observability and the freshness SLO
+
+```mermaid
+flowchart LR
+  prober["cdc-prober (storage ns)<br/>order every 15 s"] -- "POST /orders" --> api["orders-api"]
+  api --> pg[("Postgres")] --> dbz["Debezium"] --> k[("Kafka")] --> sink["S3 sink"] --> s3[("s3://cdc-events")]
+  prober -- "list/get (read-only identity)" --> s3
+  prober -- "cdc_probe_* metrics" --> prom[("Prometheus")]
+  api -- "http_requests_* (by pod-template hash)" --> prom
+  dbz -- "JMX: lag behind source" --> prom
+  sink -- "JMX: records-lag, task state" --> prom
+  k -- "JMX: replication health" --> prom
+  pg -- "CNPG exporter: slot WAL" --> prom
+  prom -- "SLO + cause alerts" --> am["Alertmanager<br/>(Discord/Slack optional)"]
+  prom --> graf["Grafana<br/>dashboards from git"]
+  prom -- "canary 5xx ratio" --> ro["Argo Rollouts analysis"]
+```
+
+| Piece | Where |
+|---|---|
+| SLO: 99% of changes in S3 within 60 s | `observability/rules/slo-cdc-freshness.yaml` (recording rules + multi-window burn-rate alerts in one group) |
+| Cause alerts (7) | `observability/rules/cdc-pipeline-alerts.yaml`, each with a runbook in `docs/runbooks/` |
+| Rule unit tests | `observability/rules/tests/` (`promtool test rules`, run by `make lint` and CI) |
+| Dashboards | `observability/dashboards/*.json`, loaded by Grafana's sidecar |
+| Scrape targets | `observability/monitors/` (Strimzi, CNPG, prober) + the orders-api chart's PodMonitor |
+| Exporter configs | `gitops/platform/kafka/metrics.yaml`, `gitops/workloads/kafka-connect/metrics.yaml`, `gitops/platform/postgres/monitoring-queries.yaml` |
+
+See [ADR 0011](decisions/0011-observability-and-slo.md) for the design and a
+measured outage timeline.
 
 ## Supply chain and delivery
 
@@ -68,9 +98,9 @@ flowchart TB
       sw["storage: SeaweedFS"]
       argo["argocd: Argo CD + root app"]
       subgraph waves["Argo CD apps, by sync wave"]
-        w0["0 namespaces"] --> w1["1 cnpg-operator, strimzi-operator,<br/>argo-rollouts, kyverno"]
-        w1 --> w2["2 policies, postgres, kafka"]
-        w2 --> w3["3 orders-api (chart), kafka-connect"]
+        w0["0 namespaces"] --> w1["1 cnpg-operator, strimzi-operator,<br/>argo-rollouts, kyverno, monitoring"]
+        w1 --> w2["2 policies, observability, postgres, kafka"]
+        w2 --> w3["3 orders-api (chart), kafka-connect, cdc-prober"]
       end
     end
     tf1 --> kind
@@ -95,9 +125,9 @@ flowchart TB
    | Wave | Applications | What they create |
    |---|---|---|
    | 0 | `namespaces` | `orders`, `streaming`, `cnpg-system`, with LimitRanges and Pod Security labels |
-   | 1 | `cnpg-operator`, `strimzi-operator`, `argo-rollouts`, `kyverno` | operators, controllers and their CRDs (OCI Helm charts) |
-   | 2 | `policies`, `postgres`, `kafka` | Kyverno policies; `orders-db` cluster; Kafka `cdc` (3 KRaft nodes) and topics |
-   | 3 | `orders-api`, `kafka-connect` | API Rollout and load generator (chart); Connect worker and the 2 connectors |
+   | 1 | `cnpg-operator`, `strimzi-operator`, `argo-rollouts`, `kyverno`, `monitoring` | operators, controllers, kube-prometheus-stack and their CRDs (OCI Helm charts) |
+   | 2 | `policies`, `observability`, `postgres`, `kafka` | Kyverno policies; rules, dashboards, monitors; `orders-db`; Kafka `cdc` (3 KRaft nodes) and topics |
+   | 3 | `orders-api`, `kafka-connect`, `cdc-prober` | API Rollout and load generator (chart); Connect worker and the 2 connectors; SLI prober |
 
 5. `wait-for-argocd.sh` blocks until every app in `gitops/bootstrap/values.yaml`
    is Synced and Healthy.
@@ -107,6 +137,8 @@ flowchart TB
 | Namespace | What | Managed by |
 |---|---|---|
 | `storage` | SeaweedFS, S3 credential Secrets | Terraform |
+| `storage` | cdc-prober (needs the read-only S3 Secret generated here) | Argo CD (`cdc-prober`) |
+| `monitoring` | Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter; our rules/dashboards | Argo CD (`monitoring`, `observability`) |
 | `argocd` | Argo CD | Terraform (Helm) |
 | `cnpg-system` | CloudNativePG operator | Argo CD (`cnpg-operator`) |
 | `orders` | `orders-db` (Postgres), orders-api (Rollout), orders-loadgen | Argo CD |
@@ -122,6 +154,9 @@ No secret value is in git. See [ADR 0008](decisions/0008-cdc-credentials.md).
 |---|---|---|
 | `orders/orders-db-app` | CloudNativePG | orders-api (`uri`), Debezium (`username`, `password`) |
 | `storage/s3-kafka-connect` | Terraform | S3 sink (bucket-scoped identity) |
+| `storage/s3-cdc-prober` | Terraform | cdc-prober (read-only, bucket-scoped) |
+| `monitoring/grafana` | Grafana chart | you (`make grafana-password`) |
+| `monitoring/alertmanager-discord` / `-slack` (optional) | you (`make alerts-*`) | Alertmanager receivers |
 | `storage/seaweedfs-s3-config` | Terraform | SeaweedFS identity file |
 | `argocd/argocd-initial-admin-secret` | Argo CD | you (`make argocd-password`) |
 
@@ -130,9 +165,9 @@ No secret value is in git. See [ADR 0008](decisions/0008-cdc-credentials.md).
 | Endpoint | URL | Auth |
 |---|---|---|
 | Argo CD UI / API | http://127.0.0.1:8080 | `admin` / `make argocd-password` |
+| Grafana | http://127.0.0.1:3000 | `admin` / `make grafana-password` |
 | orders-api (+ OpenAPI docs) | http://127.0.0.1:8081/docs | none (local demo) |
 | S3 API (SeaweedFS) | http://127.0.0.1:8333 | `make s3-credentials` |
 
-## Planned (Phases 4–7)
-- Prometheus metrics and the replication-lag SLO, with Prometheus-based canary analysis.
+## Planned (Phases 5–7)
 - KEDA consumer scaling, chaos experiments, Velero DR, and the AWS modules.

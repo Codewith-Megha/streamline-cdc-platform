@@ -1,0 +1,21 @@
+{{- if .Values.monitoring.podMonitor.enabled }}
+# Scrape /metrics on every orders-api pod. The Rollouts pod-template hash is
+# copied onto the series so canary and stable pods can be told apart.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "orders-api.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "orders-api.selectorLabels" . | nindent 6 }}
+  podTargetLabels:
+    - rollouts-pod-template-hash
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+{{- end }}

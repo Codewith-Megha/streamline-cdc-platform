@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Response, status
 
 from . import __version__
 from .db import OrderRepository, PostgresRepository
+from .metrics import metrics_app, record_request
 from .models import Order, OrderIn, StatusUpdate
 
 
@@ -22,6 +23,8 @@ def create_app(repo: OrderRepository) -> FastAPI:
             repo.close()
 
     app = FastAPI(title="orders-api", version=__version__, lifespan=lifespan)
+    app.middleware("http")(record_request)
+    app.mount("/metrics", metrics_app)
 
     @app.get("/healthz")
     def healthz() -> dict:
