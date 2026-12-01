@@ -105,6 +105,14 @@ apps:
     namespace: orders
     path: charts/orders-api # hand-written Helm chart, Argo Rollouts canary
     syncWave: "3"
+    # Argo Rollouts adds the canary's pod-template-hash to this Service's
+    # selector during a rollout; Argo CD must not revert it.
+    ignoreDifferences:
+      - kind: Service
+        name: orders-api-canary
+        jqPathExpressions:
+          - '.spec.selector["rollouts-pod-template-hash"]'
+
     values:
       # Promote a new build by changing these two lines: the sha-<commit> tag
       # and digest come from the ci-app workflow summary for that commit.
