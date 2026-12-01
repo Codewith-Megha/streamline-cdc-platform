@@ -95,8 +95,31 @@ Two real bugs were found and fixed by this test, not by unit tests:
 Follow-up applied after the test: the probe timeout went from 300 s to 120 s.
 Any value above the 60 s threshold classifies probes the same way, and
 detection time is bounded below by the timeout plus the alert's `for: 2m`.
-The table above was measured with the 300 s timeout. TODO(measure): the
-time to page with 120 s (expected about 3 minutes sooner).
+
+**Second run, 120 s timeout,** on a fresh cluster after a clean 15-minute
+baseline:
+
+| Time since outage start | What happened |
+|---|---|
+| +2 min 31 s | first probes time out; 5m error ratio rising |
+| +6 min 2 s | `KafkaConnectConnectorFailed` fires |
+| **+6 min 32 s** | **`CDCFreshnessErrorBudgetBurn` (1h & 5m) fires** → SeaweedFS restored |
+| +14 min 34 s | the 1h page resolves (8 min 2 s after the restore) |
+
+The gain was 44 s, not the ~3 minutes the timeout change alone suggests,
+because the two runs differ:
+- The first run's 1-hour window already held bad probes from an earlier,
+  aborted test, which got it over the line sooner.
+- The second run's 15 healthy minutes dilute the 1-hour ratio, and the
+  14.4× threshold needs 14.4% of that hour to be bad.
+
+This is the trade-off the 1h & 5m pair is built for: it ignores blips but
+pages for a sustained outage within minutes.
+
+**Startup noise:** on a freshly created cluster the prober starts together
+with Kafka Connect, so the first probes can time out. The slow-burn (3d)
+alert then goes *pending* during bootstrap. It does not fire, because
+`for: 3h` outlasts it.
 
 ## Consequences
 - **+** The SLI measures what consumers experience. Any broken hop, including
