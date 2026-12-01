@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Builds the platform's own images and loads them into the kind cluster.
-# Until Phase 3 publishes signed images to GHCR, they are built locally, under
-# the same names they will have on GHCR, so no manifest changes are needed later.
-# Idempotent: Docker reuses cached layers, and kind skips images already on a node.
+# `make images`: builds the platform's own images locally and scans them with
+# Trivy using the same gates as CI, for a fast check before pushing.
+#
+# The cluster never runs these local builds: it pulls the images that the
+# ci-app workflow built, scanned and signed, and Kyverno rejects any
+# ghcr.io/codewith-megha/* image without a valid signature from that CI.
 #
 # Optional: EXTRA_CA_BUNDLE=/path/to/ca.pem for networks with a TLS-intercepting proxy.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# name|build context — keep tags in sync with gitops/workloads.
+# name|build context|severities that fail the scan (same gates as ci-app.yml)
 IMAGES=(
-  "ghcr.io/codewith-megha/streamline-orders-api:0.1.0|apps/orders-api"
-  "ghcr.io/codewith-megha/streamline-kafka-connect:0.1.0|images/kafka-connect"
+  "local/streamline-orders-api:dev|apps/orders-api|HIGH,CRITICAL"
+  "local/streamline-kafka-connect:dev|images/kafka-connect|CRITICAL"
 )
 
 secret_args=()
@@ -21,22 +23,17 @@ if [ -n "${EXTRA_CA_BUNDLE:-}" ]; then
   secret_args=(--secret "id=ca,src=${EXTRA_CA_BUNDLE}")
 fi
 
-tmp_dir="$(mktemp -d)"
-trap 'rm -rf "${tmp_dir}"' EXIT
-
 for entry in "${IMAGES[@]}"; do
-  image="${entry%%|*}"
-  context="${REPO_ROOT}/${entry#*|}"
+  IFS='|' read -r image context severity <<<"${entry}"
+  context="${REPO_ROOT}/${context}"
   log "Building ${image}"
   DOCKER_BUILDKIT=1 docker build "${secret_args[@]}" -t "${image}" "${context}"
 
-  if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
-    log "Loading ${image} into kind cluster ${CLUSTER_NAME}"
-    # `docker save` + image-archive works with both the classic and the
-    # containerd image store (plain `kind load docker-image` can fail on the latter).
-    archive="${tmp_dir}/image.tar"
-    docker save -o "${archive}" "${image}"
-    kind load image-archive --name "${CLUSTER_NAME}" "${archive}"
-    rm -f "${archive}"
+  if command -v trivy >/dev/null; then
+    log "Scanning ${image} (fails on: ${severity})"
+    trivy image --quiet --scanners vuln --ignore-unfixed --ignorefile "${REPO_ROOT}/.trivyignore.yaml" \
+      --severity "${severity}" --exit-code 1 "${image}"
+  else
+    warn "trivy not installed: skipping the scan"
   fi
 done

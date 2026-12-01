@@ -36,7 +36,7 @@ demo: ## Insert an order and time how long it takes to land in the S3 bucket
 	@scripts/demo.sh
 
 .PHONY: images
-images: ## Build our images (orders-api, Kafka Connect) and load them into kind
+images: ## Build our images locally and scan them with the CI gates (not used by the cluster)
 	@scripts/build-images.sh
 
 .PHONY: test

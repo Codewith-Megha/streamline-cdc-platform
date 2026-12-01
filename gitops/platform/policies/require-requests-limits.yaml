@@ -1,0 +1,39 @@
+# Every container (and init container) must declare CPU and memory requests
+# and limits, so the scheduler can place it and a runaway process cannot starve
+# its node. Namespaces with a LimitRange get defaults before this check runs.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-requests-limits
+  annotations:
+    policies.kyverno.io/title: Require requests and limits
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: allContainers
+      expression: >-
+        object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+  validations:
+    - expression: >-
+        variables.allContainers.all(c,
+          has(c.resources) &&
+          has(c.resources.requests) && 'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+          has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits)
+      messageExpression: >-
+        'every container needs cpu/memory requests and limits; missing on: ' +
+        variables.allContainers.filter(c,
+          !(has(c.resources) && has(c.resources.requests) && 'cpu' in c.resources.requests &&
+            'memory' in c.resources.requests && has(c.resources.limits) &&
+            'cpu' in c.resources.limits && 'memory' in c.resources.limits)
+        ).map(c, c.name).join(', ')

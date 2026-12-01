@@ -45,6 +45,16 @@ configs:
       name: strimzi
       url: quay.io/strimzi-helm
       enableOCI: "true"
+    argo-helm:
+      type: helm
+      name: argo-helm
+      url: ghcr.io/argoproj/argo-helm
+      enableOCI: "true"
+    kyverno:
+      type: helm
+      name: kyverno
+      url: ghcr.io/kyverno/charts
+      enableOCI: "true"
 
 controller:
   resources:
