@@ -85,7 +85,10 @@ class Prober:
         return customer
 
     def poll(self) -> list[tuple[str, float]]:
-        """Scan new S3 objects for pending probes; expire old ones."""
+        """Scan new S3 objects for pending probes and record their latency.
+
+        May raise (S3 unreachable). Expiry is a separate step, expire(), so
+        probes still time out, and count as bad, while S3 is down."""
         found: list[tuple[str, float]] = []
         with self._lock:
             pending = dict(self.pending)
@@ -110,14 +113,22 @@ class Prober:
             for customer, latency in found:
                 self.pending.pop(customer, None)
                 LATENCY.observe(latency)
+            PENDING.set(len(self.pending))
+        self._forget_old_keys(now)
+        return found
+
+    def expire(self) -> int:
+        """Count probes older than the timeout as failures. Never touches S3."""
+        now, expired = self.clock(), 0
+        with self._lock:
             for customer, sent_at in list(self.pending.items()):
                 if now - sent_at > self.timeout:
                     del self.pending[customer]
                     TIMEOUTS.inc()
+                    expired += 1
                     log.warning("probe %s not seen in S3 after %.0fs", customer, self.timeout)
             PENDING.set(len(self.pending))
-        self._forget_old_keys(now)
-        return found
+        return expired
 
     @staticmethod
     def _probes_in(body: bytes, pending: dict[str, float]) -> list[str]:
@@ -177,6 +188,8 @@ def main() -> None:
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             ERRORS.labels("s3").inc()
             log.warning("S3 poll failed: %s", exc)
+        # Always runs, even when S3 is down: an outage must show up as timeouts.
+        prober.expire()
         time.sleep(poll_interval)
 
 
