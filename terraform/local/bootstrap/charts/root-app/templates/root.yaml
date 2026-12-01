@@ -21,7 +21,17 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd
+  # Argo CD adds pre-delete finalizers to child Applications whose charts have
+  # pre-delete hooks (e.g. Kyverno's webhook cleanup). They are runtime state,
+  # not drift, so the root app ignores them.
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: Application
+      jsonPointers:
+        - /metadata/finalizers
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true

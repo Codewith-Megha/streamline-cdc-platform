@@ -25,8 +25,9 @@ def create_app(repo: OrderRepository) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict:
-        """Liveness: the process is up. Never touches the database."""
-        return {"status": "ok"}
+        """Liveness: the process is up. Never touches the database.
+        Reports the version, which makes a canary rollout easy to observe."""
+        return {"status": "ok", "version": __version__}
 
     @app.get("/readyz")
     def readyz(response: Response) -> dict:
