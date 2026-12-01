@@ -89,6 +89,20 @@ apps:
   - name: monitoring
     namespace: monitoring
     syncWave: "1"
+    # The Grafana chart generates a random admin password on every render
+    # (it reuses the old one only via a cluster `lookup`, which Argo CD's
+    # rendering does not do). Keep the password created at first sync instead
+    # of treating every render as drift and rotating it.
+    ignoreDifferences:
+      - kind: Secret
+        name: grafana
+        jsonPointers:
+          - /data/admin-password
+      - group: apps
+        kind: Deployment
+        name: grafana
+        jsonPointers:
+          - /spec/template/metadata/annotations/checksum~1secret
     chart:
       repoURL: ghcr.io/prometheus-community/charts # OCI registry
       name: kube-prometheus-stack
