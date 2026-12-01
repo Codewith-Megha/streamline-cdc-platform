@@ -34,6 +34,12 @@ variable "orders_api_host_port" {
   default     = 8081
 }
 
+variable "grafana_host_port" {
+  description = "Host port on 127.0.0.1 that forwards to Grafana (NodePort 30300)."
+  type        = number
+  default     = 3000
+}
+
 variable "s3_host_port" {
   description = "Host port on 127.0.0.1 that forwards to the SeaweedFS S3 API (NodePort 30333)."
   type        = number

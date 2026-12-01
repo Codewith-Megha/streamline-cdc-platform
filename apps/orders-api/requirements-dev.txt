@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest==9.2.0
 httpx2==2.17.0  # used by fastapi.testclient
+botocore==1.44.16  # tests only: reference implementation for the SigV4 signer

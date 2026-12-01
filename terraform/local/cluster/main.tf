@@ -36,6 +36,12 @@ resource "kind_cluster" "this" {
         protocol       = "TCP"
       }
       extra_port_mappings {
+        container_port = 30300 # Grafana (Phase 4)
+        host_port      = var.grafana_host_port
+        listen_address = "127.0.0.1"
+        protocol       = "TCP"
+      }
+      extra_port_mappings {
         container_port = 30333 # SeaweedFS S3 API
         host_port      = var.s3_host_port
         listen_address = "127.0.0.1"
