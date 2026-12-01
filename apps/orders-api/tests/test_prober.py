@@ -69,7 +69,27 @@ def test_objects_are_read_once_and_probes_time_out() -> None:
     before = _sample(TIMEOUTS, "_total")
     clock.t += 31
     prober.poll()
+    assert prober.expire() == 1
     assert prober.pending == {}
+    assert _sample(TIMEOUTS, "_total") == before + 1
+
+
+def test_probes_time_out_while_s3_is_down() -> None:
+    """Regression: with S3 unreachable, poll() raises. Probes must still expire,
+    or an object-store outage would never show up in the SLI."""
+
+    class DownStore(FakeStore):
+        def list_keys(self, bucket: str, prefix: str) -> list[str]:
+            raise ConnectionRefusedError("S3 is down")
+
+    clock = FakeClock(1_800_000_000.0)
+    prober = Prober(store=DownStore(), create_order=lambda c: None, clock=clock, timeout=60)
+    prober.send()
+    clock.t += 61
+    before = _sample(TIMEOUTS, "_total")
+    with pytest.raises(ConnectionRefusedError):
+        prober.poll()
+    assert prober.expire() == 1
     assert _sample(TIMEOUTS, "_total") == before + 1
 
 
