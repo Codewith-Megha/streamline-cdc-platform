@@ -98,3 +98,4 @@ lint: ## Static checks: terraform, helm, kustomize, shellcheck, promtool rule ch
 	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh; \
 	else echo "shellcheck not installed: skipping"; fi
 	@scripts/check-prom-rules.sh
+	@python3 scripts/check-embedded-configs.py gitops observability
