@@ -1,5 +1,7 @@
 # JMX -> Prometheus mapping for Kafka Connect: connector/task status and
 # throughput, plus Debezium's streaming metrics (how far behind Postgres it is).
+# Patterns are matched against "domain<bean properties><>attribute: value", so
+# ending a pattern with "attribute:" matches that attribute exactly.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -47,7 +49,7 @@ data:
         type: COUNTER
       # Consumer lag of sink tasks (records behind the end of each partition),
       # from the sink's own Kafka consumer. Client ids: connector-consumer-<connector>-<task>.
-      - pattern: kafka.consumer<type=consumer-fetch-manager-metrics, client-id=connector-consumer-(.+)-([0-9]+), topic=([^,]+), partition=([0-9]+)><>records-lag$
+      - pattern: kafka.consumer<type=consumer-fetch-manager-metrics, client-id=connector-consumer-(.+)-([0-9]+), topic=([^,]+), partition=([0-9]+)><>records-lag:
         name: kafka_connect_sink_consumer_records_lag
         labels:
           connector: "$1"
@@ -56,7 +58,7 @@ data:
           partition: "$4"
         type: GAUGE
       # Debezium (Postgres) streaming: lag behind the source and connectivity
-      - pattern: debezium.([^:]+)<type=connector-metrics, context=streaming, server=([^>]+)><>(MilliSecondsBehindSource|MilliSecondsSinceLastEvent|TotalNumberOfEventsSeen|QueueRemainingCapacity)$
+      - pattern: debezium.([^:]+)<type=connector-metrics, context=streaming, server=([^>]+)><>(MilliSecondsBehindSource|MilliSecondsSinceLastEvent|TotalNumberOfEventsSeen|QueueRemainingCapacity):
         name: debezium_$1_streaming_$3
         labels:
           server: "$2"
