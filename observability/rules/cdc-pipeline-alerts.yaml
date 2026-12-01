@@ -33,7 +33,7 @@ spec:
             runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/DebeziumStreamingLagHigh.md"
 
         - alert: S3SinkConsumerLagHigh
-          expr: sum(kafka_consumergroup_lag{consumergroup="connect-orders-s3-sink"}) > 1000
+          expr: sum(kafka_connect_sink_consumer_records_lag{connector="orders-s3-sink"}) > 1000
           for: 10m
           labels:
             severity: warning
@@ -63,7 +63,7 @@ spec:
             runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/PostgresDown.md"
 
         - alert: PostgresReplicationSlotWALHigh
-          expr: max by (slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="orders"}) > 512 * 1024 * 1024
+          expr: max by (slot_name) (cnpg_cdc_replication_slots_retained_bytes{namespace="orders"}) > 512 * 1024 * 1024
           for: 10m
           labels:
             severity: warning

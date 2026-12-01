@@ -41,6 +41,13 @@ spec:
     size: 2Gi
     storageClass: standard
 
+  # Extra exporter metrics on top of CloudNativePG's defaults (scraped by the
+  # orders-db PodMonitor in observability/).
+  monitoring:
+    customQueriesConfigMap:
+      - name: orders-db-monitoring
+        key: queries.yaml
+
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 512Mi }

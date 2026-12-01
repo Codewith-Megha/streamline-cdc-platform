@@ -1,7 +1,7 @@
 # Scrape targets outside our Helm chart (orders-api ships its own PodMonitor).
 # All live in the monitoring namespace and select pods elsewhere through
 # namespaceSelector.
-# Strimzi: Kafka brokers, kafka-exporter and Kafka Connect expose port 9404.
+# Strimzi: Kafka brokers and Kafka Connect expose port 9404.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -20,7 +20,7 @@ spec:
       interval: 30s
       relabelings:
         - sourceLabels: [__meta_kubernetes_pod_label_strimzi_io_name]
-          targetLabel: strimzi_name # e.g. cdc-kafka, cdc-connect, cdc-kafka-exporter
+          targetLabel: strimzi_name # e.g. cdc-kafka, cdc-connect
 ---
 # CloudNativePG: the built-in exporter on each instance (port "metrics", 9187).
 apiVersion: monitoring.coreos.com/v1

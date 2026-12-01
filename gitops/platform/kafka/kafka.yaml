@@ -59,13 +59,6 @@ spec:
         configMapKeyRef:
           name: kafka-metrics
           key: kafka-metrics-config.yml
-  # Consumer-group lag per partition (e.g. how far the S3 sink is behind).
-  kafkaExporter:
-    topicRegex: "cdc\\..*"
-    groupRegex: "connect-.*"
-    resources:
-      requests: { cpu: 20m, memory: 64Mi }
-      limits: { cpu: 200m, memory: 128Mi }
   entityOperator:
     topicOperator:
       resources:

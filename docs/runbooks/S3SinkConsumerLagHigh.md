@@ -1,6 +1,6 @@
 # S3SinkConsumerLagHigh
 
-**Meaning:** the `connect-orders-s3-sink` consumer group is more than 1000 records
+**Meaning:** the S3 sink's consumer (group `connect-orders-s3-sink`) is more than 1000 records
 behind the end of `cdc.public.orders` for 10 minutes.
 
 ## Diagnose

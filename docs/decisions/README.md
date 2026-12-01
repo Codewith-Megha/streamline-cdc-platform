@@ -16,3 +16,4 @@ context, decision, consequences. A superseded record is kept and marked, not del
 | [0008](0008-cdc-credentials.md) | How the CDC pipeline gets its credentials | Accepted |
 | [0009](0009-supply-chain.md) | Supply chain: scan, SBOM, sign in CI; verify at admission | Accepted |
 | [0010](0010-argo-rollouts-canary.md) | Canary releases with Argo Rollouts | Accepted |
+| [0011](0011-observability-and-slo.md) | Observability: kube-prometheus-stack and a black-box freshness SLO | Accepted |
