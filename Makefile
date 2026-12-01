@@ -36,7 +36,7 @@ demo: ## Insert an order and time how long it takes to land in the S3 bucket
 	@scripts/demo.sh
 
 .PHONY: images
-images: ## Build our images (orders-api, Kafka Connect) and load them into kind
+images: ## Build our images locally and scan them with the CI gates (not used by the cluster)
 	@scripts/build-images.sh
 
 .PHONY: test
@@ -75,6 +75,7 @@ lint: ## Static checks: terraform fmt/validate, helm lint, kustomize build, shel
 	@if command -v helm >/dev/null; then \
 		helm lint terraform/local/bootstrap/charts/root-app --set repoURL=https://example.invalid; \
 		helm lint gitops/bootstrap --set repoURL=https://example.invalid; \
+		helm lint charts/orders-api --strict --set image.tag=sha-lint000; \
 	else echo "helm not installed: skipping helm lint"; fi
 	@for d in $(KUSTOMIZE_DIRS); do echo "kustomize build $$d"; kubectl kustomize $$d >/dev/null; done
 	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh; \

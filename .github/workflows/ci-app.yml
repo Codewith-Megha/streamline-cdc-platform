@@ -1,0 +1,194 @@
+# Application CI: test -> build -> scan -> SBOM -> publish -> sign.
+#
+# Images are published to GHCR as ghcr.io/codewith-megha/streamline-<name>:sha-<7>
+# only on pushes to this repository (never from fork PRs, which get no write
+# token). Each pushed digest is signed with cosign keyless (GitHub OIDC ->
+# Fulcio certificate, logged in Rekor), and its SPDX SBOM is attached as a signed
+# attestation. Kyverno admits only images signed by this repository's workflows.
+# Policy and waivers: docs/decisions/0009-supply-chain.md, .trivyignore.yaml.
+name: ci-app
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "apps/**"
+      - "images/**"
+      - ".trivyignore.yaml"
+      - ".github/workflows/ci-app.yml"
+  pull_request:
+    paths:
+      - "apps/**"
+      - "images/**"
+      - ".trivyignore.yaml"
+      - ".github/workflows/ci-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: v0.76.2
+  COSIGN_VERSION: v3.1.6
+
+jobs:
+  test:
+    name: unit tests (orders-api)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/orders-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: apps/orders-api/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  image:
+    name: image (${{ matrix.name }})
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+      id-token: write # cosign keyless signing via GitHub OIDC
+      security-events: write # upload Trivy SARIF to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Our own code: any fixable HIGH or CRITICAL fails the build.
+          - name: orders-api
+            context: apps/orders-api
+            gate-severity: HIGH,CRITICAL
+          # Mostly third-party connector jars: CRITICAL fails the build (with
+          # path-scoped, expiring waivers); HIGH is reported to code scanning.
+          - name: kafka-connect
+            context: images/kafka-connect
+            gate-severity: CRITICAL
+    env:
+      IMAGE: ghcr.io/codewith-megha/streamline-${{ matrix.name }}
+      LOCAL_TAG: local/${{ matrix.name }}:scan
+      # Publish only for pushes to this repository.
+      PUBLISH: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (load into the runner's Docker for scanning)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          load: true
+          push: false
+          tags: ${{ env.LOCAL_TAG }}
+          provenance: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Trivy gate (${{ matrix.gate-severity }}, fixable only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.LOCAL_TAG }}
+          scanners: vuln
+          severity: ${{ matrix.gate-severity }}
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+          format: table
+
+      - name: Trivy report (HIGH,CRITICAL -> SARIF)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.LOCAL_TAG }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: sarif
+          output: trivy-${{ matrix.name }}.sarif
+          skip-setup-trivy: true
+
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.name)) != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-${{ matrix.name }}.sarif
+          category: trivy-${{ matrix.name }}
+
+      - name: SBOM (SPDX, Syft)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.LOCAL_TAG }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.name }}.spdx.json
+          artifact-name: sbom-${{ matrix.name }}.spdx.json
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push sha-tagged image
+        id: push
+        if: env.PUBLISH == 'true'
+        run: |
+          ref="${IMAGE}:sha-${GITHUB_SHA::7}"
+          docker tag "${LOCAL_TAG}" "${ref}"
+          digest="$(docker push "${ref}" | awk '/digest: sha256:/ {print $3}')"
+          [ -n "${digest}" ] || { echo "could not read pushed digest" >&2; exit 1; }
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUBLISH == 'true'
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Sign image and attest SBOM (keyless)
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign attest --yes --type spdxjson \
+            --predicate "sbom-${{ matrix.name }}.spdx.json" "${IMAGE}@${DIGEST}"
+
+      - name: Verify what was just signed
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github.com/[Cc]odewith-[Mm]egha/streamline-cdc-platform/\.github/workflows/' \
+            > /dev/null
+          {
+            echo "### ${{ matrix.name }}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| image | \`${{ steps.push.outputs.ref }}\` |"
+            echo "| digest | \`${DIGEST}\` |"
+            echo "| signed | cosign keyless, verified ✅ |"
+            echo "| SBOM | SPDX attestation + workflow artifact |"
+          } >> "${GITHUB_STEP_SUMMARY}"

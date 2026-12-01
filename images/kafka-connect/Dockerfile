@@ -7,8 +7,8 @@
 #   SHA-1 was verified, then the SHA-256 below was recorded.
 # - Aiven S3 sink (Apache-2.0). Aiven publishes no checksum; the SHA-256 below
 #   was recorded on first download (trust on first use).
-ARG STRIMZI_KAFKA_IMAGE=quay.io/strimzi/kafka:1.3.1-kafka-4.3.2
-FROM ${STRIMZI_KAFKA_IMAGE}
+# Base pinned by tag and digest: Strimzi 1.3.1, Kafka 4.3.2.
+FROM quay.io/strimzi/kafka:1.3.1-kafka-4.3.2@sha256:bc23e15a057a5e26e19b10eaa5be4d727b2483a1fe63f9645dcbeca4116d1013
 
 ARG DEBEZIUM_VERSION=3.7.1.Final
 ARG AIVEN_S3_VERSION=3.4.3
@@ -33,3 +33,4 @@ RUN mkdir -p /opt/kafka/plugins/debezium-postgres /opt/kafka/plugins/aiven-s3-si
  && rm -f /tmp/debezium-postgres.tar.gz /tmp/aiven-s3-sink.tar
 
 USER 1001
+# Liveness/readiness are Kubernetes probes managed by Strimzi, not a Docker HEALTHCHECK.

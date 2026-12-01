@@ -1,0 +1,84 @@
+# An Argo Rollout instead of a Deployment: a new pod template (e.g. a new
+# image) is released as a canary, smoke-tested, then promoted.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "orders-api.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+    {{- include "orders-api.selectorLabels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "orders-api.selectorLabels" . | nindent 6 }}
+  strategy:
+    canary:
+      # Rollouts points this Service at the canary pods only, so the
+      # smoke test reaches the new version and nothing else.
+      canaryService: {{ include "orders-api.name" . }}-canary
+      maxSurge: 1
+      maxUnavailable: 0
+      steps:
+        {{- range .Values.rollout.steps }}
+        {{- if hasKey . "analysis" }}
+        {{- if $.Values.rollout.analysis.enabled }}
+        - analysis:
+            templates:
+              - templateName: {{ include "orders-api.name" $ }}-smoke-test
+        {{- end }}
+        {{- else }}
+        - {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "orders-api.labels" . | nindent 8 }}
+        {{- include "orders-api.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: orders-api
+          image: {{ include "orders-api.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DATABASE_URL_FILE
+              value: /etc/orders-api/db/{{ .Values.database.uriKey }}
+          volumeMounts:
+            - name: db-credentials
+              mountPath: /etc/orders-api/db
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      volumes:
+        - name: db-credentials
+          secret:
+            secretName: {{ .Values.database.secretName }}
+            items:
+              - key: {{ .Values.database.uriKey }}
+                path: {{ .Values.database.uriKey }}
+      topologySpreadConstraints:
+        # Spread replicas across the worker nodes.
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "orders-api.selectorLabels" . | nindent 14 }}

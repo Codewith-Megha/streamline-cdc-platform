@@ -1,0 +1,8 @@
+orders-api {{ include "orders-api.image" . }} is rolling out as an Argo Rollouts canary.
+
+Watch it:
+  kubectl -n {{ .Release.Namespace }} get rollout {{ include "orders-api.name" . }} -w
+{{- if .Values.service.nodePort.enabled }}
+
+From the laptop (kind): http://127.0.0.1:8081/docs
+{{- end }}
