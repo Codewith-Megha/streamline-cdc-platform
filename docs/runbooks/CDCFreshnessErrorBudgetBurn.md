@@ -2,7 +2,7 @@
 
 **SLO:** 99% of database changes are visible in `s3://cdc-events` within 60 s.
 **SLI:** the cdc-prober creates an order every 15 s and times how long until its
-change event appears in S3. Probes slower than 60 s, or never seen (300 s
+change event appears in S3. Probes slower than 60 s, or never seen (120 s
 timeout), use up the 1% error budget.
 
 | `window` label | Burn rate | Severity | Means |

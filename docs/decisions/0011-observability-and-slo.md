@@ -29,7 +29,7 @@ CD app.
   the time until that order's change event is readable in `s3://cdc-events`.
 - It is the same code path users depend on: API → Postgres WAL → Debezium →
   Kafka → S3 sink → SeaweedFS.
-- Probes never seen within 300 s are counted as **timeouts**. Missing data is
+- Probes never seen within 120 s are counted as **timeouts**. Missing data is
   bad data, never "no data".
 - good = histogram bucket `le="60.0"`; total = seen + timed out.
 - Per-hop signals were rejected as the SLI:
@@ -71,6 +71,32 @@ Google SRE Workbook:
 - orders-api metrics carry the Argo Rollouts pod-template hash.
 - The canary analysis checks the canary's own 5xx ratio in Prometheus next to
   the readiness smoke test.
+
+## Verified by fault injection (2026-12-01, Linux VM)
+The object store was taken down (`kubectl -n storage scale deploy/seaweedfs --replicas=0`)
+while the platform ran under the normal load (2 orders/s).
+
+| Time since outage start | What happened |
+|---|---|
+| +5 min | probes start timing out; 5m error ratio → 100% |
+| +5 min 45 s | `KafkaConnectConnectorFailed` (S3 sink task failed) fires |
+| **+7 min 16 s** | **`CDCFreshnessErrorBudgetBurn` (1h & 5m, critical) fires** → SeaweedFS restored |
+| +12 min 47 s | the 1h page resolves (5 min 31 s after the restore) |
+| +14 min 47 s | the 6h & 30m page fires: the 30-minute window still contains the outage, and a young cluster has only ~1 h of history inside the "6h" window |
+
+Two real bugs were found and fixed by this test, not by unit tests:
+1. The prober only expired probes after a *successful* S3 poll. With S3 down,
+   nothing ever timed out, the SLI became 0/0, and the page could not fire. It
+   now expires probes on every loop (regression test added).
+2. The SLO rules selected `le="60"`. Prometheus 3 stores `le="60.0"`, so the
+   recording rules returned nothing. A unit test now pins the exported label
+   to the one the rules use.
+
+Follow-up applied after the test: the probe timeout went from 300 s to 120 s.
+Any value above the 60 s threshold classifies probes the same way, and
+detection time is bounded below by the timeout plus the alert's `for: 2m`.
+The table above was measured with the 300 s timeout. TODO(measure): the
+time to page with 120 s (expected about 3 minutes sooner).
 
 ## Consequences
 - **+** The SLI measures what consumers experience. Any broken hop, including

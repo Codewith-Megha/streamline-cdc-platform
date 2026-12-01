@@ -6,7 +6,7 @@ until that order's change event appears in an object written by the S3 sink.
 The time from the API call to "visible in S3" is the probe's latency.
 
   cdc_probe_latency_seconds         histogram of successful probes
-  cdc_probe_timeouts_total          probes not seen within PROBE_TIMEOUT (counted as bad)
+  cdc_probe_timeouts_total          probes not seen within PROBE_TIMEOUT (120 s; counted as bad)
   cdc_probe_sent_total              probes created
   cdc_probe_errors_total{stage}     API or S3 errors
   cdc_probe_pending                 probes in flight
@@ -20,7 +20,7 @@ Configuration (environment):
   ORDERS_API_URL, S3_ENDPOINT, S3_BUCKET (default cdc-events),
   S3_TOPIC_PREFIX (default cdc.public.orders),
   S3_CREDENTIALS_DIR (files access-key-id and secret-access-key),
-  PROBE_INTERVAL (15), PROBE_TIMEOUT (300), POLL_INTERVAL (2), METRICS_PORT (9102)
+  PROBE_INTERVAL (15), PROBE_TIMEOUT (120), POLL_INTERVAL (2), METRICS_PORT (9102)
 """
 
 import datetime as dt
@@ -65,7 +65,7 @@ class Prober:
     create_order: Callable[[str], None]
     bucket: str = "cdc-events"
     topic: str = "cdc.public.orders"
-    timeout: float = 300.0
+    timeout: float = 120.0
     clock: Callable[[], float] = time.time
     pending: dict[str, float] = field(default_factory=dict)  # customer_id -> sent at
     seen_keys: set[str] = field(default_factory=set)
@@ -166,7 +166,7 @@ def main() -> None:
                     create_order=_api_creator(env.get("ORDERS_API_URL", "http://orders-api.orders:8080")),
                     bucket=env.get("S3_BUCKET", "cdc-events"),
                     topic=env.get("S3_TOPIC_PREFIX", "cdc.public.orders"),
-                    timeout=float(env.get("PROBE_TIMEOUT", "300")))
+                    timeout=float(env.get("PROBE_TIMEOUT", "120")))
     interval = float(env.get("PROBE_INTERVAL", "15"))
     poll_interval = float(env.get("POLL_INTERVAL", "2"))
     start_http_server(int(env.get("METRICS_PORT", "9102")))

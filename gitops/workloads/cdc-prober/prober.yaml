@@ -45,8 +45,10 @@ spec:
               value: /etc/cdc-prober/s3
             - name: PROBE_INTERVAL
               value: "15"
+            # Any value above the 60 s SLO threshold classifies probes the
+            # same way; shorter means an outage pages sooner (measured: ADR 0011).
             - name: PROBE_TIMEOUT
-              value: "300"
+              value: "120"
           ports:
             - name: metrics
               containerPort: 9102

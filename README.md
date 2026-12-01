@@ -19,8 +19,8 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 | 1. Foundation | Repo skeleton, Makefile, kind via Terraform, S3 store, Argo CD app-of-apps | ✅ done |
 | 2. Data path | CloudNativePG, orders-api + load generator, Strimzi Kafka, Debezium, S3 sink | ✅ done |
 | 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ✅ done |
-| 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ⏳ next |
-| 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | planned |
+| 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ✅ done |
+| 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ⏳ next |
 | 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | planned |
 | 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | planned |
 
@@ -40,8 +40,17 @@ flowchart LR
     ci["GitHub Actions<br/>test · Trivy · SBOM · cosign"] --> ghcr[("GHCR<br/>signed images")]
     ghcr --> kyv{"Kyverno<br/>signature, limits, no :latest"}
     git[("git: gitops/<br/>tag@digest")] --> argo["Argo CD<br/>app-of-apps"]
-    argo --> kyv --> ro["Argo Rollouts<br/>canary + smoke test"]
+    argo --> kyv --> ro["Argo Rollouts<br/>canary + smoke test + error rate"]
   end
+
+  subgraph obs["Observability"]
+    direction LR
+    probe["cdc-prober<br/>insert → visible in S3"] --> prom[("Prometheus<br/>SLO recording rules")]
+    prom --> am["Alertmanager<br/>burn-rate pages → runbooks"]
+    prom --> graf["Grafana<br/>dashboards as code"]
+  end
+  probe -. "probe orders" .-> api
+  probe -. "reads" .-> s3
 ```
 
 Every row change in `orders` becomes a JSON line (the full Debezium `before`/`after`
@@ -59,6 +68,7 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | Debezium / Aiven S3 sink | 3.7.1.Final / 3.4.3 | [ADR 0007](docs/decisions/0007-kafka-connect-image-and-connectors.md) |
 | Kyverno | 1.20.0 (chart 3.10.0) | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 | Argo Rollouts | 1.10.2 (chart 2.43.12) | [ADR 0010](docs/decisions/0010-argo-rollouts-canary.md) |
+| kube-prometheus-stack (Prometheus / Grafana) | 94.3.0 (3.16.0 / 13.3.2) | [ADR 0011](docs/decisions/0011-observability-and-slo.md) |
 | Trivy / Checkov / gitleaks / Syft / cosign | 0.76.2 / 3.4.12 / 8.30.1 / via sbom-action 0.24.4 / 3.1.6 | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 
 ## Quickstart
@@ -74,9 +84,9 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-**Memory:** the full platform uses about **7.4 GiB** (see [Results](#results)).
-Give Docker **at least 10 GB** (a 16 GB laptop works). An 8 GB lite profile
-comes in Phase 5.
+**Memory:** the full platform uses about **MEMTODO GiB** (see [Results](#results)).
+Give Docker **at least 12 GB** (a 16 GB laptop works). An 8 GB lite profile,
+with monitoring optional, comes in Phase 5.
 
 **Windows:** run everything inside **WSL2 (Ubuntu)** with Docker Desktop's WSL
 integration turned on. Clone the repo into the Linux home folder (`~`), not
@@ -84,7 +94,7 @@ integration turned on. Clone the repo into the Linux home folder (`~`), not
 
 ```ini
 [wsl2]
-memory=10GB
+memory=12GB
 ```
 
 Then run `wsl --shutdown` and restart Docker Desktop.
@@ -102,7 +112,7 @@ Push your branch before running `make up`.
 make up
 ```
 
-`make up` creates everything and blocks until all 11 Argo CD apps are Synced
+`make up` creates everything and blocks until all 14 Argo CD apps are Synced
 and Healthy. Our two images are not built locally: the cluster pulls the
 versions that CI built, scanned and signed, pinned by digest in `gitops/`, and
 Kyverno checks their signatures before they run. The first run downloads about
@@ -112,6 +122,7 @@ Kyverno checks their signatures before they run. The first run downloads about
 |---|---|
 | Argo CD UI | http://127.0.0.1:8080, user `admin`, password from `make argocd-password` |
 | orders-api (OpenAPI docs) | http://127.0.0.1:8081/docs |
+| Grafana | http://127.0.0.1:3000, user `admin`, password from `make grafana-password`; dashboards in folder *Streamline* |
 | S3 API (SeaweedFS) | http://127.0.0.1:8333, credentials from `make s3-credentials` |
 | kubectl context | `kind-streamline` |
 
@@ -142,6 +153,33 @@ The load generator adds about 2 orders per second in the background. To pause it
 kubectl --context kind-streamline -n orders scale deploy/orders-loadgen --replicas=0
 ```
 
+### Watch the freshness SLO
+
+The SLO is **99% of database changes visible in S3 within 60 s**. A prober
+inserts an order every 15 s and times how long it takes to appear in the bucket.
+
+```bash
+make slo
+```
+
+This prints the SLI, the p50/p95/p99 latency and the error budget left
+(`WINDOW=1h` by default). The Grafana dashboard **CDC pipeline & freshness SLO**
+shows the burn rate and each hop of the pipeline.
+
+Alerts follow the multi-window burn-rate pattern (page at 14.4× over 1h & 5m).
+Every alert links to a runbook in [docs/runbooks](docs/runbooks/README.md). To
+get them in chat, create a Discord or Slack incoming webhook and run one of the
+following. You'll be prompted for the URL, which is stored as a Kubernetes
+Secret, never in git.
+
+```bash
+make alerts-discord
+```
+
+```bash
+make alerts-slack
+```
+
 ### Ship a change: CI → signed image → canary
 
 1. Push a change under `apps/orders-api/`. **ci-app** runs the tests, builds the
@@ -150,8 +188,8 @@ kubectl --context kind-streamline -n orders scale deploy/orders-loadgen --replic
    signs it (cosign keyless). The job summary shows the digest.
 2. Put that tag and digest under `orders-api` → `values.image` in
    `gitops/bootstrap/values.yaml` and push. Argo CD syncs, Kyverno verifies the
-   signature, and Argo Rollouts runs the canary: 50% → smoke-test analysis →
-   30 s pause → 100%.
+   signature, and Argo Rollouts runs the canary: 50% → analysis (readiness smoke
+   test + the canary's 5xx ratio from Prometheus) → 30 s pause → 100%.
 
 Watch the canary:
 
@@ -189,11 +227,14 @@ make down
 | `prereqs` | Check tools, Docker and memory |
 | `up` | Cluster + S3 + images + Argo CD, then wait until all apps are Synced/Healthy |
 | `demo` | Insert an order and time how long it takes to land in S3 |
+| `slo` | Freshness SLI, p50/p95/p99 probe latency and error budget, from Prometheus (`WINDOW=1h`) |
+| `grafana-password` | Print the Grafana admin password |
+| `alerts-discord` / `alerts-slack` | Send alerts to a chat webhook (URL stored as a Secret, not in git) |
 | `status` | Nodes, Argo CD apps, unhealthy pods, S3 health |
 | `down` | Delete the cluster and everything in it |
 | `images` | Build our images locally and scan them with the CI gates (the cluster never runs local builds) |
 | `test` | orders-api unit tests |
-| `lint` | `terraform fmt`/`validate`, `helm lint`, `kustomize build`, `shellcheck` |
+| `lint` | `terraform fmt`/`validate`, `helm lint`, `kustomize build`, `shellcheck`, `promtool` rule checks + unit tests, embedded-config YAML |
 | `argocd-password` | Print the Argo CD admin password |
 | `s3-credentials` | Print `export` lines for the S3 admin credentials |
 
@@ -209,15 +250,16 @@ make down
 ├── gitops/
 │   ├── bootstrap/              # app-of-apps Helm chart: one Application per entry, sync waves
 │   ├── platform/               # namespaces, postgres (CNPG), kafka (Kafka, topics), policies (Kyverno)
-│   └── workloads/              # kafka-connect + connectors + RBAC
+│   └── workloads/              # kafka-connect (+ connectors, RBAC, JMX metrics), cdc-prober
 ├── charts/orders-api/          # hand-written Helm chart: Rollout canary, analysis, services, loadgen
 ├── apps/orders-api/            # Python service, load generator, tests, Dockerfile
 ├── images/kafka-connect/       # Connect image: Strimzi + Debezium + Aiven S3 sink
-├── scripts/                    # bootstrap, teardown, build-images, demo, waits, checks
+├── observability/              # PodMonitors, SLO + alert rules (with promtool tests), dashboards, receivers
+├── scripts/                    # bootstrap, teardown, demo, measure-lag (make slo), checks
 └── docs/
     ├── architecture.md
-    ├── decisions/              # ADRs 0001–0010
-    ├── runbooks/               # one per alert (Phase 4)
+    ├── decisions/              # ADRs 0001–0011
+    ├── runbooks/               # one per alert, linked from each alert's runbook_url
     └── postmortems/            # from real chaos runs (Phase 6)
 ```
 
@@ -238,14 +280,17 @@ make down
 - **Everything is scanned.** Secrets (gitleaks, full history), IaC (Checkov,
   Trivy, tflint) and images (Trivy, with path-scoped, expiring waivers).
   GitHub Actions are pinned to commit SHAs.
+- **Measure what users feel.** The SLO's indicator is a black-box probe through
+  the whole pipeline, and the alert rules are unit-tested with promtool
+  ([ADR 0011](docs/decisions/0011-observability-and-slo.md)).
 - **Idempotent scripts** with `set -euo pipefail`.
 
 ## Troubleshooting
 
-**Port 8080, 8081 or 8333 already in use.** Override the host ports:
+**Port 8080, 8081, 3000 or 8333 already in use.** Override the host ports:
 
 ```bash
-export TF_VAR_argocd_host_port=18080 TF_VAR_orders_api_host_port=18081 TF_VAR_s3_host_port=18333
+export TF_VAR_argocd_host_port=18080 TF_VAR_orders_api_host_port=18081 TF_VAR_grafana_host_port=13000 TF_VAR_s3_host_port=18333
 ```
 
 `make up` points the S3 backend at the chosen port. Run `make demo` with
@@ -260,6 +305,10 @@ The message names the policy. `verify-image-signatures` means the image was
 not signed by this repo's CI (e.g. a local build, or a fork whose CI has not
 published images yet). `require-requests-limits` and `disallow-latest-tag`
 say what to fix.
+
+**An alert fired.** Its `runbook_url` points to
+[docs/runbooks](docs/runbooks/README.md). Start with the Grafana dashboard
+**CDC pipeline & freshness SLO**, which shows each hop of the pipeline.
 
 **A connector is not Ready.**
 
