@@ -55,6 +55,11 @@ configs:
       name: kyverno
       url: ghcr.io/kyverno/charts
       enableOCI: "true"
+    prometheus-community:
+      type: helm
+      name: prometheus-community
+      url: ghcr.io/prometheus-community/charts
+      enableOCI: "true"
 
 controller:
   resources:

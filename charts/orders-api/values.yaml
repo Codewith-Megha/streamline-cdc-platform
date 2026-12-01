@@ -23,10 +23,15 @@ rollout:
   # The canary must report ready from its own pods before going further.
   analysis:
     enabled: true
-    # How often and how many times the smoke test runs.
+    # How often and how many times the checks run.
     interval: 10s
     count: 3
     failureLimit: 1
+    # Second check: the canary's own 5xx ratio, from Prometheus (Phase 4).
+    prometheus:
+      enabled: true
+      address: http://kps-prometheus.monitoring.svc.cluster.local:9090
+      maxErrorRatio: 0.05
   steps:
     - setWeight: 50 # with 2 replicas: 1 canary pod + 1 stable pod
     - analysis: {} # filled in with the smoke-test template when analysis.enabled
@@ -43,6 +48,11 @@ service:
 resources:
   requests: { cpu: 50m, memory: 96Mi }
   limits: { cpu: 500m, memory: 192Mi }
+
+# Prometheus scraping (needs the monitoring.coreos.com CRDs).
+monitoring:
+  podMonitor:
+    enabled: true
 
 podDisruptionBudget:
   enabled: true

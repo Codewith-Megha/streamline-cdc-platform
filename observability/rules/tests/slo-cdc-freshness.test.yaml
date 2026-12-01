@@ -1,0 +1,80 @@
+# promtool unit test for the freshness SLO rules (run by ci-iac and `make lint`).
+# Scenario: one probe every 15 s (4/min). For 60 minutes every probe lands in S3
+# within 60 s; then the pipeline stops and every probe times out.
+rule_files:
+  - slo-cdc-freshness.yaml # extracted from the PrometheusRule's spec by the runner
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'cdc_probe_latency_seconds_bucket{le="60"}'
+        values: '0+4x60 240x60'
+      - series: 'cdc_probe_latency_seconds_count'
+        values: '0+4x60 240x60'
+      - series: 'cdc_probe_timeouts_total'
+        values: '0x60 0+4x60'
+      - series: 'cdc_probe_sent_total'
+        values: '0+4x120'
+      # The prober itself stays up and scrapeable throughout.
+      - series: 'up{namespace="storage", pod="cdc-prober-0"}'
+        values: '1x120'
+    promql_expr_test:
+      # Healthy: no errors.
+      - expr: cdc_freshness:error_ratio:rate1h
+        eval_time: 50m
+        exp_samples:
+          - labels: 'cdc_freshness:error_ratio:rate1h'
+            value: 0
+      # 15 minutes into the outage, about a quarter of the last hour's probes
+      # failed (rate() extrapolation makes it ~0.24): well above the 14.4x
+      # burn threshold of 0.144.
+      - expr: cdc_freshness:error_ratio:rate1h > bool 0.144
+        eval_time: 75m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: cdc_freshness:error_ratio:rate5m
+        eval_time: 75m
+        exp_samples:
+          - labels: 'cdc_freshness:error_ratio:rate5m'
+            value: 1
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: CDCFreshnessErrorBudgetBurn
+        exp_alerts: []
+      # The fast-burn (1h & 5m, 14.4x) alert pages; the slower windows don't yet.
+      - eval_time: 75m
+        alertname: CDCFreshnessErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              slo: cdc-freshness
+              window: 1h
+            exp_annotations:
+              summary: "CDC freshness SLO burning error budget 14.4x too fast (1h window)"
+              description: "23.83% of changes in the last hour did not reach S3 within 60 s (budget: 1%)."
+              runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCFreshnessErrorBudgetBurn.md"
+      - eval_time: 75m
+        alertname: CDCProberDown
+        exp_alerts: []
+
+  # The prober disappears: CDCProberDown fires after its 5-minute "for".
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="storage", pod="cdc-prober-0"}'
+        values: '1x10 _x20'
+      - series: 'cdc_probe_sent_total'
+        values: '0+4x10 _x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: CDCProberDown
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CDCProberDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The CDC freshness prober is not probing; the SLO is unmeasured"
+              description: "No probes have been sent or the prober cannot be scraped."
+              runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCProberDown.md"

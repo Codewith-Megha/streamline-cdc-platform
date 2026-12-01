@@ -1,0 +1,85 @@
+# Cause-level alerts for each hop of the CDC pipeline. The SLO alerts
+# (slo-cdc-freshness.yaml) say *that* users are affected; these say *where*.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cdc-pipeline-alerts
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+spec:
+  groups:
+    - name: cdc-pipeline
+      rules:
+        - alert: KafkaConnectConnectorFailed
+          expr: |
+            max by (connector) (kafka_connect_connector_status{status="failed"}) == 1
+              or max by (connector) (kafka_connect_connector_task_status{status="failed"}) == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kafka Connect connector {{ $labels.connector }} (or one of its tasks) has failed"
+            description: "Changes stop flowing through this hop until it is restarted and the cause is fixed."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/KafkaConnectConnectorFailed.md"
+
+        - alert: DebeziumStreamingLagHigh
+          expr: max by (server) (debezium_postgres_streaming_millisecondsbehindsource) > 30000
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Debezium is {{ $value | humanize }} ms behind Postgres"
+            description: "The source connector reads the WAL more slowly than it is written, or is stalled."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/DebeziumStreamingLagHigh.md"
+
+        - alert: S3SinkConsumerLagHigh
+          expr: sum(kafka_consumergroup_lag{consumergroup="connect-orders-s3-sink"}) > 1000
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The S3 sink is {{ $value }} records behind Kafka"
+            description: "Records pile up in cdc.public.orders faster than the sink writes them to S3."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/S3SinkConsumerLagHigh.md"
+
+        - alert: KafkaUnderReplicatedPartitions
+          expr: sum(kafka_server_replicamanager_underreplicatedpartitions) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} Kafka partitions are under-replicated"
+            description: "A broker is down or lagging. One more failure could make partitions unavailable (min.insync.replicas=2)."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/KafkaUnderReplicatedPartitions.md"
+
+        - alert: PostgresDown
+          expr: absent(cnpg_collector_up{namespace="orders"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The orders-db Postgres instance is not answering its exporter"
+            description: "orders-api writes fail and no new changes are captured."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/PostgresDown.md"
+
+        - alert: PostgresReplicationSlotWALHigh
+          expr: max by (slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="orders"}) > 512 * 1024 * 1024
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Replication slot {{ $labels.slot_name }} is holding {{ $value | humanize1024 }}B of WAL"
+            description: "The slot's reader (Debezium) is not keeping up. At 1 GiB (max_slot_wal_keep_size) Postgres drops the slot and Debezium must re-snapshot."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/PostgresReplicationSlotWALHigh.md"
+
+        - alert: OrdersAPIHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="orders",status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="orders"}[5m])), 1e-9) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $value | humanizePercentage }} of orders-api requests are failing"
+            description: "More than 5% of requests returned 5xx for 5 minutes."
+            runbook_url: "https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/OrdersAPIHighErrorRate.md"

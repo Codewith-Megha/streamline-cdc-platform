@@ -1,7 +1,9 @@
 {{- if .Values.rollout.analysis.enabled }}
-# Smoke test for the canary: its own pods (via the canary Service) must answer
-# /readyz with {"status": "ready"}, i.e. the new version can reach Postgres.
-# Phase 4 adds a Prometheus-based analysis (error rate, CDC lag).
+# Checks for the canary, run while it takes part of the traffic:
+#  1. smoke test: its own pods (via the canary Service) answer /readyz with
+#     {"status": "ready"}, i.e. the new version can reach Postgres;
+#  2. error rate: the canary pods' 5xx ratio (from Prometheus, by
+#     rollouts-pod-template-hash) stays below maxErrorRatio.
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
@@ -10,6 +12,8 @@ metadata:
   labels:
     {{- include "orders-api.labels" . | nindent 4 }}
 spec:
+  args:
+    - name: canary-hash # filled in by the Rollout
   metrics:
     - name: canary-ready
       interval: {{ .Values.rollout.analysis.interval }}
@@ -21,4 +25,21 @@ spec:
           url: "http://{{ include "orders-api.name" . }}-canary.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}/readyz"
           jsonPath: "{$.status}"
           timeoutSeconds: 5
+    {{- with .Values.rollout.analysis.prometheus }}
+    {{- if .enabled }}
+    - name: canary-error-ratio
+      interval: {{ $.Values.rollout.analysis.interval }}
+      count: {{ $.Values.rollout.analysis.count }}
+      failureLimit: {{ $.Values.rollout.analysis.failureLimit }}
+      # No errors (or no traffic yet) gives 0, never NaN or an empty result.
+      successCondition: result[0] <= {{ .maxErrorRatio }}
+      provider:
+        prometheus:
+          address: {{ .address | quote }}
+          query: |
+            (sum(rate(http_requests_total{namespace="{{ $.Release.Namespace }}",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}",status=~"5.."}[1m])) or vector(0))
+            /
+            clamp_min(sum(rate(http_requests_total{namespace="{{ $.Release.Namespace }}",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m])) or vector(0), 1e-9)
+    {{- end }}
+    {{- end }}
 {{- end }}
