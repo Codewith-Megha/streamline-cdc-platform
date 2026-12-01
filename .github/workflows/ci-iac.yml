@@ -121,9 +121,11 @@ jobs:
           helm lint charts/orders-api --strict --set image.tag=sha-ci0000
       - name: promtool check + unit tests (observability/rules)
         run: scripts/check-prom-rules.sh
+      - name: YAML embedded in ConfigMaps (JMX exporter rules, exporter queries)
+        run: python3 scripts/check-embedded-configs.py gitops observability
       - name: kustomize build (every kustomization)
         run: |
-          for dir in $(find gitops -name kustomization.yaml -printf '%h\n' | sort); do
+          for dir in $(find gitops observability -name kustomization.yaml -printf '%h\n' | sort); do
             echo "kustomize build ${dir}"
             kubectl kustomize "${dir}" > /dev/null
           done
