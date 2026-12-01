@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: prober
-          image: ghcr.io/codewith-megha/streamline-orders-api:sha-7e46c57@sha256:4aaede914e47e1d66046c7bebfe18d1cf68dce4457a23ccfd8507315f3a7025a
+          image: ghcr.io/codewith-megha/streamline-orders-api:sha-3ce08eb@sha256:d59a45b24f1249ef402dcebf1f3a3f856ae226ca3ba8164a9736c2c6595450c1
           imagePullPolicy: IfNotPresent
           command: ["python", "-m", "orders_api.prober"]
           env:

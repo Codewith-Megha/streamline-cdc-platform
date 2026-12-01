@@ -21,7 +21,11 @@ metadata:
     app.kubernetes.io/part-of: streamline-cdc-platform
 spec:
   groups:
-    - name: slo-cdc-freshness.recording
+    # Recording rules and the alerts that read them are in ONE group on
+    # purpose: rules in a group run in order, so an alert always sees the
+    # values recorded in the same evaluation. Across groups the order is not
+    # defined, and an alert could act on the previous interval's value.
+    - name: slo-cdc-freshness
       interval: 30s
       rules:
         # Error ratio over each window: 1 - good/total. Empty (not 0) when no
@@ -66,8 +70,7 @@ spec:
         - record: cdc_freshness:error_budget_remaining:ratio_3d
           expr: 1 - (cdc_freshness:error_ratio:rate3d / 0.01)
 
-    - name: slo-cdc-freshness.alerts
-      rules:
+        # --- alerts (same group, evaluated after the recording rules above) ---
         - alert: CDCFreshnessErrorBudgetBurn
           expr: |
             cdc_freshness:error_ratio:rate1h > (14.4 * 0.01)
