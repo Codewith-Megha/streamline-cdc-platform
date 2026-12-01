@@ -4,7 +4,9 @@ resource "helm_release" "argocd" {
   namespace        = "argocd"
   create_namespace = true
 
-  repository = "https://argoproj.github.io/argo-helm"
+  # OCI copy of the argo-helm chart, like every other chart in this platform
+  # (avoids GitHub release-asset downloads).
+  repository = "oci://ghcr.io/argoproj/argo-helm"
   chart      = "argo-cd"
   version    = var.argocd_chart_version
 

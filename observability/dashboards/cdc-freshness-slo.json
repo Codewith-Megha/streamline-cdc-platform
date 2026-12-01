@@ -753,7 +753,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (partition) (kafka_consumergroup_lag{consumergroup=\"connect-orders-s3-sink\"})",
+          "expr": "sum by (partition) (kafka_connect_sink_consumer_records_lag{connector=\"orders-s3-sink\"})",
           "legendFormat": "partition {{partition}}"
         }
       ]
@@ -1004,7 +1004,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace=\"orders\"})",
+          "expr": "max by (slot_name) (cnpg_cdc_replication_slots_retained_bytes{namespace=\"orders\"})",
           "legendFormat": "{{slot_name}}"
         }
       ]
