@@ -81,8 +81,21 @@ def test_missing_order_is_404(client: TestClient) -> None:
 def test_health_and_readiness() -> None:
     healthy = TestClient(create_app(FakeRepository(healthy=True)))
     assert healthy.get("/healthz").status_code == 200
+    assert healthy.get("/healthz").json()["version"]
     assert healthy.get("/readyz").status_code == 200
 
     db_down = TestClient(create_app(FakeRepository(healthy=False)))
     assert db_down.get("/healthz").status_code == 200  # liveness ignores the DB
     assert db_down.get("/readyz").status_code == 503
+
+
+def test_database_url_prefers_file(tmp_path) -> None:
+    from orders_api.main import database_url_from_env
+
+    secret = tmp_path / "uri"
+    secret.write_text("postgresql://from-file\n")
+    assert database_url_from_env({"DATABASE_URL_FILE": str(secret),
+                                  "DATABASE_URL": "postgresql://from-env"}) == "postgresql://from-file"
+    assert database_url_from_env({"DATABASE_URL": "postgresql://from-env"}) == "postgresql://from-env"
+    with pytest.raises(RuntimeError):
+        database_url_from_env({})

@@ -1,0 +1,24 @@
+{{- if .Values.rollout.analysis.enabled }}
+# Smoke test for the canary: its own pods (via the canary Service) must answer
+# /readyz with {"status": "ready"}, i.e. the new version can reach Postgres.
+# Phase 4 adds a Prometheus-based analysis (error rate, CDC lag).
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ include "orders-api.name" . }}-smoke-test
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  metrics:
+    - name: canary-ready
+      interval: {{ .Values.rollout.analysis.interval }}
+      count: {{ .Values.rollout.analysis.count }}
+      failureLimit: {{ .Values.rollout.analysis.failureLimit }}
+      successCondition: result == "ready"
+      provider:
+        web:
+          url: "http://{{ include "orders-api.name" . }}-canary.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}/readyz"
+          jsonPath: "{$.status}"
+          timeoutSeconds: 5
+{{- end }}

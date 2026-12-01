@@ -1,0 +1,53 @@
+# Client-facing Service: selects stable *and* canary pods, so during a canary
+# step real traffic is split roughly by pod count.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orders-api.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "orders-api.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+---
+# Canary-only Service; Argo Rollouts adds the canary pod-template-hash to its
+# selector during a rollout. Used by the smoke-test analysis.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orders-api.name" . }}-canary
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "orders-api.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+{{- if .Values.service.nodePort.enabled }}
+---
+# Laptop access: NodePort, mapped to 127.0.0.1 by kind (terraform/local/cluster).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orders-api.name" . }}-nodeport
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  type: NodePort
+  selector:
+    {{- include "orders-api.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      nodePort: {{ .Values.service.nodePort.port }}
+{{- end }}

@@ -1,0 +1,52 @@
+# Supply-chain gate: images from ghcr.io/codewith-megha/* run only if they carry
+# a cosign keyless signature made by a GitHub Actions workflow of this
+# repository (verified against Fulcio's CA and the Rekor transparency log).
+# A locally built or tampered image with the same name is rejected.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Verify signatures of platform images
+    policies.kyverno.io/description: >-
+      Only images signed by this repository's CI (cosign keyless, GitHub OIDC)
+      may run. See docs/decisions/0009-supply-chain.md.
+spec:
+  validationActions: [Deny]
+  # If Kyverno itself is down, fail closed for matching pods.
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # Only our images are checked by this policy; upstream images (Strimzi,
+  # CloudNativePG, Argo) are pinned by tag/digest instead.
+  matchImageReferences:
+    - glob: "ghcr.io/codewith-megha/*"
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              # Any workflow file of this repository, on any ref.
+              subjectRegExp: "^https://github.com/[Cc]odewith-[Mm]egha/streamline-cdc-platform/\\.github/workflows/.+@refs/.+$"
+  # Resolve tags to digests and pin pods to the verified digest, so the image
+  # that runs is exactly the one that was checked.
+  validationConfigurations:
+    mutateDigest: true
+    verifyDigest: true
+    required: true
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.ci])).all(n, n > 0)
+      message: >-
+        image is not signed by github.com/codewith-megha/streamline-cdc-platform CI
+        (cosign keyless). Use an image published by the ci-app workflow.

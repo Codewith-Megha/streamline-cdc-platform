@@ -43,7 +43,7 @@ variable "s3_host_port" {
 variable "seaweedfs_image" {
   description = "SeaweedFS image (S3-compatible object store). See docs/decisions/0002-seaweedfs-instead-of-minio.md."
   type        = string
-  default     = "chrislusf/seaweedfs:4.55"
+  default     = "chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9"
 }
 
 variable "s3_buckets" {

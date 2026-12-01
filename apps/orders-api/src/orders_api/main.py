@@ -25,8 +25,9 @@ def create_app(repo: OrderRepository) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict:
-        """Liveness: the process is up. Never touches the database."""
-        return {"status": "ok"}
+        """Liveness: the process is up. Never touches the database.
+        Reports the version, which makes a canary rollout easy to observe."""
+        return {"status": "ok", "version": __version__}
 
     @app.get("/readyz")
     def readyz(response: Response) -> dict:
@@ -57,9 +58,24 @@ def create_app(repo: OrderRepository) -> FastAPI:
     return app
 
 
+def database_url_from_env(env: dict[str, str] | None = None) -> str:
+    """The Postgres connection URI (from CloudNativePG's generated Secret).
+
+    DATABASE_URL_FILE (a mounted Secret file) is preferred over DATABASE_URL
+    so the password never appears in the process environment.
+    """
+    env = os.environ if env is None else env
+    path = env.get("DATABASE_URL_FILE")
+    if path:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    if "DATABASE_URL" in env:
+        return env["DATABASE_URL"]
+    raise RuntimeError("set DATABASE_URL_FILE or DATABASE_URL")
+
+
 def _app_from_env() -> FastAPI:
-    # DATABASE_URL comes from the `uri` key of the Secret CloudNativePG generates.
-    return create_app(PostgresRepository(os.environ["DATABASE_URL"]))
+    return create_app(PostgresRepository(database_url_from_env()))
 
 
 # Module-level app for uvicorn; built lazily so importing in tests needs no env.

@@ -1,0 +1,46 @@
+{{- if .Values.loadgen.enabled }}
+# Steady background traffic (INSERTs and UPDATEs) so there is always a stream
+# of change events. Pause it with: kubectl -n orders scale deploy/orders-loadgen --replicas=0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-loadgen
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+    app.kubernetes.io/name: orders-loadgen
+  annotations:
+    # A worker loop with no HTTP endpoint: Kubernetes restarts it if the process
+    # exits, and probes would only re-check that.
+    checkov.io/skip1: CKV_K8S_8=Worker process without a server; restart-on-exit is the health check
+    checkov.io/skip2: CKV_K8S_9=Worker process without a server; it receives no traffic
+    checkov.io/skip3: CKV_K8S_43=The digest is set per environment in gitops/bootstrap/values.yaml (image.digest)
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders-loadgen
+  template:
+    metadata:
+      labels:
+        {{- include "orders-api.labels" . | nindent 8 }}
+        app.kubernetes.io/name: orders-loadgen
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: loadgen
+          image: {{ include "orders-api.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "orders_api.loadgen"]
+          env:
+            - name: ORDERS_API_URL
+              value: "http://{{ include "orders-api.name" . }}:{{ .Values.service.port }}"
+            - name: ORDERS_PER_SECOND
+              value: {{ .Values.loadgen.ordersPerSecond | quote }}
+          resources:
+            {{- toYaml .Values.loadgen.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+{{- end }}

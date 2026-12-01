@@ -1,0 +1,12 @@
+apiVersion: v2
+name: orders-api
+description: >-
+  orders-api (the CDC source service) and its load generator, deployed as an
+  Argo Rollouts canary. Written by hand for this platform.
+type: application
+version: 0.1.0
+# The image tag is set per environment in gitops/bootstrap/values.yaml.
+appVersion: "sha-a3e4f02"
+home: https://github.com/codewith-megha/streamline-cdc-platform
+sources:
+  - https://github.com/codewith-megha/streamline-cdc-platform/tree/main/apps/orders-api

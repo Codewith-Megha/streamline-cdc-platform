@@ -38,10 +38,6 @@ for _ in $(seq 1 60); do
 done
 curl -fsS -o /dev/null "${s3_endpoint}/healthz" || die "S3 endpoint did not become ready"
 
-# Our own images (orders-api, Kafka Connect) are built locally and loaded into
-# kind until Phase 3 publishes signed images to GHCR.
-"${REPO_ROOT}/scripts/build-images.sh"
-
 log "Stack 2/2: Argo CD + root app (terraform/local/bootstrap, state in S3), tracking '${GITOPS_REVISION}'"
 # -reconfigure: the backend's bucket is recreated whenever the cluster is, so
 # never try to migrate state from a previous cluster's backend.

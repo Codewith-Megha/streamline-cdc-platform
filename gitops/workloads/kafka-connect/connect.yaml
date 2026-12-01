@@ -1,5 +1,6 @@
 # Kafka Connect cluster running our image (images/kafka-connect): the Strimzi
-# Kafka image plus the Debezium Postgres source and Aiven S3 sink plugins.
+# Kafka image plus the Debezium Postgres source and Aiven S3 sink plugins,
+# built, scanned and signed by .github/workflows/ci-app.yml.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaConnect
 metadata:
@@ -12,7 +13,9 @@ metadata:
 spec:
   version: 4.3.2
   replicas: 1
-  image: ghcr.io/codewith-megha/streamline-kafka-connect:0.1.0
+  # Built and signed by ci-app (sha-<commit>), pinned by digest. Kyverno
+  # rejects it unless the cosign signature from this repo's CI verifies.
+  image: ghcr.io/codewith-megha/streamline-kafka-connect:sha-d1fc323@sha256:f674f75ede16e44463c11e383755958005f614779980ce6aa02c3bbb3fa21749
   bootstrapServers: cdc-kafka-bootstrap:9092
   groupId: cdc-connect
   configStorageTopic: connect-configs
