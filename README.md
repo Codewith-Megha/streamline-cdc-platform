@@ -1,5 +1,8 @@
 # Streamline CDC Platform
 
+[![ci-app](https://github.com/codewith-megha/streamline-cdc-platform/actions/workflows/ci-app.yml/badge.svg)](https://github.com/codewith-megha/streamline-cdc-platform/actions/workflows/ci-app.yml)
+[![ci-iac](https://github.com/codewith-megha/streamline-cdc-platform/actions/workflows/ci-iac.yml/badge.svg)](https://github.com/codewith-megha/streamline-cdc-platform/actions/workflows/ci-iac.yml)
+
 A production-style **change-data-capture platform on Kubernetes**, built the way a
 platform team would build it: Postgres → Debezium on Kafka → S3-compatible object
 storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
@@ -15,8 +18,8 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 |---|---|---|
 | 1. Foundation | Repo skeleton, Makefile, kind via Terraform, S3 store, Argo CD app-of-apps | ✅ done |
 | 2. Data path | CloudNativePG, orders-api + load generator, Strimzi Kafka, Debezium, S3 sink | ✅ done |
-| 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ⏳ next |
-| 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | planned |
+| 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ✅ done |
+| 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ⏳ next |
 | 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | planned |
 | 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | planned |
 | 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | planned |
@@ -32,9 +35,12 @@ flowchart LR
   k --> sink["S3 sink<br/>Kafka Connect"]
   sink --> s3[("SeaweedFS<br/>s3://cdc-events")]
 
-  subgraph gitops["Delivered by Terraform + Argo CD"]
-    direction TB
-    tf["Terraform: kind, SeaweedFS,<br/>Argo CD"] --> argo["Argo CD app-of-apps<br/>(sync waves)"]
+  subgraph delivery["Supply chain and delivery"]
+    direction LR
+    ci["GitHub Actions<br/>test · Trivy · SBOM · cosign"] --> ghcr[("GHCR<br/>signed images")]
+    ghcr --> kyv{"Kyverno<br/>signature, limits, no :latest"}
+    git[("git: gitops/<br/>tag@digest")] --> argo["Argo CD<br/>app-of-apps"]
+    argo --> kyv --> ro["Argo Rollouts<br/>canary + smoke test"]
   end
 ```
 
@@ -51,6 +57,9 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | Strimzi / Kafka | 1.3.1 / 4.3.2 | [ADR 0005](docs/decisions/0005-strimzi-kafka-kraft.md) |
 | CloudNativePG / Postgres | 1.30.2 / 18.7 | [ADR 0006](docs/decisions/0006-cloudnativepg.md) |
 | Debezium / Aiven S3 sink | 3.7.1.Final / 3.4.3 | [ADR 0007](docs/decisions/0007-kafka-connect-image-and-connectors.md) |
+| Kyverno | 1.20.0 (chart 3.10.0) | [ADR 0009](docs/decisions/0009-supply-chain.md) |
+| Argo Rollouts | 1.10.2 (chart 2.43.12) | [ADR 0010](docs/decisions/0010-argo-rollouts-canary.md) |
+| Trivy / Checkov / gitleaks / Syft / cosign | 0.76.2 / 3.4.12 / 8.30.1 / via sbom-action 0.24.4 / 3.1.6 | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 
 ## Quickstart
 
@@ -65,7 +74,7 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-**Memory:** the full Phase 2 platform uses about **6 GiB** (see [Results](#results)).
+**Memory:** the full platform uses about **7.4 GiB** (see [Results](#results)).
 Give Docker **at least 10 GB** (a 16 GB laptop works). An 8 GB lite profile
 comes in Phase 5.
 
@@ -93,9 +102,11 @@ Push your branch before running `make up`.
 make up
 ```
 
-`make up` builds the orders-api and Kafka Connect images, creates everything,
-and blocks until all 8 Argo CD apps are Synced and Healthy. The first run
-downloads about 2 GB of images. It is idempotent: run it again to converge.
+`make up` creates everything and blocks until all 11 Argo CD apps are Synced
+and Healthy. Our two images are not built locally: the cluster pulls the
+versions that CI built, scanned and signed, pinned by digest in `gitops/`, and
+Kyverno checks their signatures before they run. The first run downloads about
+2.5 GB of images. It is idempotent: run it again to converge.
 
 | What | Where |
 |---|---|
@@ -131,6 +142,40 @@ The load generator adds about 2 orders per second in the background. To pause it
 kubectl --context kind-streamline -n orders scale deploy/orders-loadgen --replicas=0
 ```
 
+### Ship a change: CI → signed image → canary
+
+1. Push a change under `apps/orders-api/`. **ci-app** runs the tests, builds the
+   image, fails on fixable HIGH/CRITICAL vulnerabilities, generates an SPDX
+   SBOM, pushes `ghcr.io/codewith-megha/streamline-orders-api:sha-<commit>`, and
+   signs it (cosign keyless). The job summary shows the digest.
+2. Put that tag and digest under `orders-api` → `values.image` in
+   `gitops/bootstrap/values.yaml` and push. Argo CD syncs, Kyverno verifies the
+   signature, and Argo Rollouts runs the canary: 50% → smoke-test analysis →
+   30 s pause → 100%.
+
+Watch the canary:
+
+```bash
+kubectl --context kind-streamline -n orders get rollout orders-api -w
+```
+
+```bash
+curl -s http://127.0.0.1:8081/healthz
+```
+
+The `version` in `/healthz` shows which version answered.
+
+Verify a signature yourself:
+
+```bash
+cosign verify ghcr.io/codewith-megha/streamline-orders-api:sha-a3e4f02 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/[Cc]odewith-[Mm]egha/streamline-cdc-platform/'
+```
+
+Optional: push a tag `vX.Y.Z`, and **release** verifies the signature for that
+commit and re-tags the same digest as `X.Y.Z` (build once, promote).
+
 ### Tear down
 
 ```bash
@@ -146,7 +191,7 @@ make down
 | `demo` | Insert an order and time how long it takes to land in S3 |
 | `status` | Nodes, Argo CD apps, unhealthy pods, S3 health |
 | `down` | Delete the cluster and everything in it |
-| `images` | Rebuild our images and load them into kind |
+| `images` | Build our images locally and scan them with the CI gates (the cluster never runs local builds) |
 | `test` | orders-api unit tests |
 | `lint` | `terraform fmt`/`validate`, `helm lint`, `kustomize build`, `shellcheck` |
 | `argocd-password` | Print the Argo CD admin password |
@@ -157,19 +202,21 @@ make down
 ```text
 .
 ├── Makefile                    # entry points (make help)
+├── .github/workflows/          # ci-app (build/scan/SBOM/sign), ci-iac (IaC + secrets scanning), release
 ├── terraform/local/
 │   ├── cluster/                # stack 1: kind + SeaweedFS + S3 identities (local state)
 │   └── bootstrap/              # stack 2: Argo CD + root app (state in S3)
 ├── gitops/
 │   ├── bootstrap/              # app-of-apps Helm chart: one Application per entry, sync waves
-│   ├── platform/               # namespaces, postgres (CNPG Cluster), kafka (Kafka, topics)
-│   └── workloads/              # orders-api + loadgen, kafka-connect + connectors + RBAC
+│   ├── platform/               # namespaces, postgres (CNPG), kafka (Kafka, topics), policies (Kyverno)
+│   └── workloads/              # kafka-connect + connectors + RBAC
+├── charts/orders-api/          # hand-written Helm chart: Rollout canary, analysis, services, loadgen
 ├── apps/orders-api/            # Python service, load generator, tests, Dockerfile
 ├── images/kafka-connect/       # Connect image: Strimzi + Debezium + Aiven S3 sink
 ├── scripts/                    # bootstrap, teardown, build-images, demo, waits, checks
 └── docs/
     ├── architecture.md
-    ├── decisions/              # ADRs 0001–0008
+    ├── decisions/              # ADRs 0001–0010
     ├── runbooks/               # one per alert (Phase 4)
     └── postmortems/            # from real chaos runs (Phase 6)
 ```
@@ -185,8 +232,12 @@ make down
   to two named Secrets ([ADR 0008](docs/decisions/0008-cdc-credentials.md)).
 - **Least privilege.** The S3 sink's identity can only touch its own bucket.
   App pods run as non-root with read-only root filesystems.
-- **Every container has requests and limits.** LimitRanges are a safety net;
-  Kyverno will enforce it in Phase 3.
+- **Only signed images from our CI run.** Kyverno verifies cosign keyless
+  signatures from this repo's workflows, rejects `:latest`, and requires
+  requests and limits on every container ([ADR 0009](docs/decisions/0009-supply-chain.md)).
+- **Everything is scanned.** Secrets (gitleaks, full history), IaC (Checkov,
+  Trivy, tflint) and images (Trivy, with path-scoped, expiring waivers).
+  GitHub Actions are pinned to commit SHAs.
 - **Idempotent scripts** with `set -euo pipefail`.
 
 ## Troubleshooting
@@ -203,6 +254,12 @@ export TF_VAR_argocd_host_port=18080 TF_VAR_orders_api_host_port=18081 TF_VAR_s3
 **`make up` times out with apps `Progressing`.** It's usually memory. Check
 `kubectl --context kind-streamline get pods -A` for `Pending` or
 `OOMKilled` pods, and give Docker/WSL more memory.
+
+**A pod is rejected by Kyverno** (`admission webhook ... denied the request`).
+The message names the policy. `verify-image-signatures` means the image was
+not signed by this repo's CI (e.g. a local build, or a fork whose CI has not
+published images yet). `require-requests-limits` and `disallow-latest-tag`
+say what to fix.
 
 **A connector is not Ready.**
 
@@ -240,14 +297,19 @@ variable of `terraform/local/bootstrap`.
 ## Results
 
 Numbers come only from real runs. All of them were measured on a Linux VM with
-4 vCPU / 16 GB on 2026-11-30, unless noted otherwise.
+4 vCPU / 16 GB, unless noted otherwise.
 
 | Metric | Value |
 |---|---|
-| `make up` from scratch → all 8 apps Synced/Healthy (Phase 2, images pre-cached) | 332 s |
+| `make up` from scratch → all 11 apps Synced/Healthy (Phase 3, images pre-cached, 2026-12-01) | 327 s |
+| Memory of the 3 kind nodes, full Phase 3 with load running | ~7.4 GiB (`docker stats`) |
+| End-to-end latency, API insert → object in S3 (Phase 3, `make demo`, 3 runs) | 8.2–12.3 s |
+| Canary release 0.1.0 → 0.2.0 (sync → fully promoted, analysis passed) | ~87 s |
+| Kyverno admission: unsigned image / `:latest` / no limits / CI-signed image | denied / denied / denied / admitted, pinned to digest |
+| `make up` from scratch → all 8 apps Synced/Healthy (Phase 2, images pre-cached, 2026-11-30) | 332 s |
 | `make up` re-run (no changes) | 41 s, 0 resources changed |
 | End-to-end latency, API insert → object in S3 (`make demo`, 6 runs) | 4.1–10.3 s, which fits the 10 s sink commit interval |
-| Memory of the 3 kind nodes, full Phase 2 with load running | ~6.1 GiB (`docker stats`) |
+| Memory of the 3 kind nodes, full Phase 2 with load running | ~6.1 GiB |
 | End-to-end latency, API insert → object in S3 (`make demo`, 1 run, Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | 6.55 s |
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
