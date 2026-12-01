@@ -84,7 +84,7 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-**Memory:** the full platform uses about **MEMTODO GiB** (see [Results](#results)).
+**Memory:** the full platform uses about **9.5 GiB** (see [Results](#results)).
 Give Docker **at least 12 GB** (a 16 GB laptop works). An 8 GB lite profile,
 with monitoring optional, comes in Phase 5.
 
@@ -165,6 +165,14 @@ make slo
 This prints the SLI, the p50/p95/p99 latency and the error budget left
 (`WINDOW=1h` by default). The Grafana dashboard **CDC pipeline & freshness SLO**
 shows the burn rate and each hop of the pipeline.
+
+![CDC freshness SLO dashboard during a real object-store outage](docs/images/grafana-cdc-freshness-slo.png)
+
+*A real run on a cluster about an hour old. SeaweedFS was stopped at 11:47 and
+restored at 11:54. Probes time out, the 5m burn rate hits 100×, and both
+`CDCFreshnessErrorBudgetBurn` (page) and `KafkaConnectConnectorFailed` fire.
+The red SLI and budget tiles are what an outage like that does to a young
+cluster's budget.*
 
 Alerts follow the multi-window burn-rate pattern (page at 14.4× over 1h & 5m).
 Every alert links to a runbook in [docs/runbooks](docs/runbooks/README.md). To
@@ -350,8 +358,15 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 
 | Metric | Value |
 |---|---|
+| `make up` from scratch → all 14 apps Synced/Healthy (Phase 4, images pre-cached, 2026-12-01) | 470 s |
+| Memory of the 3 kind nodes, full Phase 4 with load running | ~9.5 GiB (`docker stats`); pods' working set ~7.4 GiB, of which monitoring ~0.9 GiB and the API server ~1.6 GiB |
+| Freshness SLI, healthy (`make slo`, 45 min, 151 probes) | 100% within 60 s; p50 7.2 s, p95 14.9 s, p99 48.7 s |
+| End-to-end latency, API insert → object in S3 (Phase 4, `make demo`, 3 runs) | 6.2–10.2 s |
+| Object store outage → freshness page fires (120 s probe timeout, after a clean 15-min baseline) | 6 min 32 s; resolved 8 min 2 s after restore ([ADR 0011](docs/decisions/0011-observability-and-slo.md)) |
+| Object store outage → freshness page fires (first run, 300 s timeout, window already holding bad probes) | 7 min 16 s; resolved 5 min 31 s after restore |
+| Canary 0.3.0 → 0.3.1 with Prometheus error-rate analysis | AnalysisRun Successful (smoke test "ready", canary 5xx ratio 0) |
 | `make up` from scratch → all 11 apps Synced/Healthy (Phase 3, images pre-cached, 2026-12-01) | 327 s |
-| Memory of the 3 kind nodes, full Phase 3 with load running | ~7.4 GiB (`docker stats`) |
+| Memory of the 3 kind nodes, full Phase 3 with load running | ~7.4 GiB |
 | End-to-end latency, API insert → object in S3 (Phase 3, `make demo`, 3 runs) | 8.2–12.3 s |
 | Canary release 0.1.0 → 0.2.0 (sync → fully promoted, analysis passed) | ~87 s |
 | Kyverno admission: unsigned image / `:latest` / no limits / CI-signed image | denied / denied / denied / admitted, pinned to digest |
@@ -362,5 +377,4 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | End-to-end latency, API insert → object in S3 (`make demo`, 1 run, Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | 6.55 s |
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
-| CDC lag p99 under sustained load | TODO(measure) (Phase 4) |
 | DR restore RTO | TODO(measure) (Phase 6) |
