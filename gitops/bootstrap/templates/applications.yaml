@@ -35,6 +35,11 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .namespace }}
+  {{- with .ignoreDifferences }}
+  # Fields owned by another controller at runtime (e.g. Argo Rollouts).
+  ignoreDifferences:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   syncPolicy:
     automated:
       prune: true
@@ -44,6 +49,8 @@ spec:
       # that exceed the client-side last-applied annotation limit.
       - ServerSideApply=true
       - CreateNamespace=true
+      # Do not "heal" fields listed in ignoreDifferences.
+      - RespectIgnoreDifferences=true
     # Resources that wait on CRDs or on other components converge on retry.
     retry:
       limit: 10
