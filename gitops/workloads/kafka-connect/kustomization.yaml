@@ -6,3 +6,4 @@ resources:
   - connect.yaml
   - rbac.yaml
   - connectors.yaml
+  - metrics.yaml

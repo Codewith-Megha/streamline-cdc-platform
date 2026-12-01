@@ -1,0 +1,24 @@
+# Observability as code: everything here is synced by the Argo CD app
+# "observability" (wave 2, after the monitoring stack's CRDs exist).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring # default; monitors and receivers set their own namespaces
+resources:
+  - monitors/podmonitors.yaml
+  - rules/slo-cdc-freshness.yaml
+  - rules/cdc-pipeline-alerts.yaml
+  - alerting/receivers.yaml
+# Grafana's sidecar loads any ConfigMap labelled grafana_dashboard=1.
+configMapGenerator:
+  - name: dashboard-cdc-freshness-slo
+    files:
+      - dashboards/cdc-freshness-slo.json
+  - name: dashboard-orders-api
+    files:
+      - dashboards/orders-api.json
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Streamline

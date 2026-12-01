@@ -33,11 +33,18 @@ resource "random_password" "s3_kafka_connect_secret_key" {
   special = false
 }
 
+resource "random_password" "s3_cdc_prober_secret_key" {
+  length  = 40
+  special = false
+}
+
 locals {
   # Least-privilege identity for the Kafka Connect S3 sink: it can only read,
   # write and list its own bucket. SeaweedFS scopes actions as "<Action>:<bucket>".
   s3_kafka_connect_access_key_id = "kafka-connect"
   s3_kafka_connect_bucket        = "cdc-events"
+  # Read-only identity for the CDC freshness prober (Phase 4 SLI).
+  s3_cdc_prober_access_key_id = "cdc-prober"
 }
 
 resource "kubernetes_secret_v1" "s3_config" {
@@ -68,6 +75,14 @@ resource "kubernetes_secret_v1" "s3_config" {
           }]
           actions = [for a in ["Read", "Write", "List"] : "${a}:${local.s3_kafka_connect_bucket}"]
         },
+        {
+          name = local.s3_cdc_prober_access_key_id
+          credentials = [{
+            accessKey = local.s3_cdc_prober_access_key_id
+            secretKey = random_password.s3_cdc_prober_secret_key.result
+          }]
+          actions = [for a in ["Read", "List"] : "${a}:${local.s3_kafka_connect_bucket}"]
+        },
       ]
     })
   }
@@ -87,6 +102,20 @@ resource "kubernetes_secret_v1" "s3_kafka_connect" {
     "secret-access-key" = random_password.s3_kafka_connect_secret_key.result
     "bucket"            = local.s3_kafka_connect_bucket
     "endpoint"          = "http://seaweedfs-s3.${local.s3_namespace}.svc.cluster.local:8333"
+  }
+}
+
+# Credentials for the CDC freshness prober, which runs in this namespace
+# (gitops/workloads/cdc-prober) and mounts them as files.
+resource "kubernetes_secret_v1" "s3_cdc_prober" {
+  metadata {
+    name      = "s3-cdc-prober"
+    namespace = kubernetes_namespace_v1.storage.metadata[0].name
+    labels    = local.s3_labels
+  }
+  data = {
+    "access-key-id"     = local.s3_cdc_prober_access_key_id
+    "secret-access-key" = random_password.s3_cdc_prober_secret_key.result
   }
 }
 

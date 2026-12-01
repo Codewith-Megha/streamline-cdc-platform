@@ -1,0 +1,57 @@
+# Optional chat notifications. Each AlertmanagerConfig points at a Secret that
+# is NOT in git; create it with `make alerts-discord` / `make alerts-slack`.
+# Until the Secret exists, the Prometheus Operator skips that config and
+# Alertmanager keeps running with its default (no-op) receiver. Alerts are
+# always visible in the Alertmanager and Grafana UIs either way.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: discord
+  namespace: monitoring
+spec:
+  route:
+    receiver: discord
+    groupBy: [alertname, severity]
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 4h
+    matchers:
+      - name: severity
+        matchType: "=~"
+        value: "critical|warning"
+  receivers:
+    - name: discord
+      discordConfigs:
+        - apiURL:
+            name: alertmanager-discord # make alerts-discord WEBHOOK_URL=...
+            key: webhook-url
+          sendResolved: true
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: slack
+  namespace: monitoring
+spec:
+  route:
+    receiver: slack
+    groupBy: [alertname, severity]
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 4h
+    matchers:
+      - name: severity
+        matchType: "=~"
+        value: "critical|warning"
+  receivers:
+    - name: slack
+      slackConfigs:
+        - apiURL:
+            name: alertmanager-slack # make alerts-slack WEBHOOK_URL=...
+            key: webhook-url
+          sendResolved: true
+          title: '{{ template "slack.default.title" . }}'
+          text: >-
+            {{ range .Alerts }}*{{ .Annotations.summary }}*
+            {{ .Annotations.description }} <{{ .Annotations.runbook_url }}|runbook>
+            {{ end }}

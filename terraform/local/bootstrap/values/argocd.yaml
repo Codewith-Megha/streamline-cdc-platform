@@ -55,11 +55,19 @@ configs:
       name: kyverno
       url: ghcr.io/kyverno/charts
       enableOCI: "true"
+    prometheus-community:
+      type: helm
+      name: prometheus-community
+      url: ghcr.io/prometheus-community/charts
+      enableOCI: "true"
 
 controller:
+  # The controller caches every resource it manages. With all 14 apps
+  # (kube-prometheus-stack alone has dozens of objects and large CRDs)
+  # syncing on a fresh install, 768Mi was OOMKilled in a loop; 1.5Gi is enough.
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
-    limits: { cpu: "1", memory: 768Mi }
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1536Mi }
 
 server:
   service:

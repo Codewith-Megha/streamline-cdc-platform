@@ -99,3 +99,13 @@ def test_database_url_prefers_file(tmp_path) -> None:
     assert database_url_from_env({"DATABASE_URL": "postgresql://from-env"}) == "postgresql://from-env"
     with pytest.raises(RuntimeError):
         database_url_from_env({})
+
+
+def test_metrics_count_requests_by_route_template(client: TestClient) -> None:
+    order_id = client.post("/orders", json={"customer_id": "m1", "amount_cents": 5}).json()["id"]
+    client.get(f"/orders/{order_id}")
+    client.get("/orders/424242")  # 404
+    body = client.get("/metrics/").text
+    assert 'http_requests_total{method="GET",route="/orders/{order_id}",status="200"}' in body
+    assert 'http_requests_total{method="GET",route="/orders/{order_id}",status="404"}' in body
+    assert 'route="/metrics' not in body  # scrapes are not counted

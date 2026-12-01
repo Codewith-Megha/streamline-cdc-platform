@@ -1,0 +1,144 @@
+# SLO: 99% of changes are visible in object storage within 60 seconds.
+#
+# SLI source: the CDC freshness prober (cdc_probe_*). Every probe is an event:
+#   good  = probes seen in S3 within 60 s   (histogram bucket le="60.0"; Prometheus 3
+#           normalises classic-histogram "le" labels to float form, so not le="60")
+#   total = probes seen in S3 at all + probes that timed out (120 s)
+# Error budget: 1% of probes.
+#
+# Alerting follows the multi-window, multi-burn-rate approach from the Google
+# SRE Workbook (ch. 5). A long window proves the burn is significant; a short
+# window (1/12 of it) makes the alert reset quickly once the problem is fixed.
+#   burn 14.4 over 1h & 5m   -> 2% of a 30-day budget in 1 h   -> page
+#   burn 6    over 6h & 30m  -> 5% in 6 h                      -> page
+#   burn 3    over 1d & 2h   -> 10% in 1 d                     -> ticket
+#   burn 1    over 3d & 6h   -> on track to use it all         -> ticket
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: slo-cdc-freshness
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+spec:
+  groups:
+    # Recording rules and the alerts that read them are in ONE group on
+    # purpose: rules in a group run in order, so an alert always sees the
+    # values recorded in the same evaluation. Across groups the order is not
+    # defined, and an alert could act on the previous interval's value.
+    - name: slo-cdc-freshness
+      interval: 30s
+      rules:
+        # Error ratio over each window: 1 - good/total. Empty (not 0) when no
+        # probes ran, so "no data" is never mistaken for "all good"; the
+        # CDCProberDown alert covers that case.
+        - record: cdc_freshness:error_ratio:rate5m
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[5m]))
+              / (sum(rate(cdc_probe_latency_seconds_count[5m])) + sum(rate(cdc_probe_timeouts_total[5m])))
+        - record: cdc_freshness:error_ratio:rate30m
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[30m]))
+              / (sum(rate(cdc_probe_latency_seconds_count[30m])) + sum(rate(cdc_probe_timeouts_total[30m])))
+        - record: cdc_freshness:error_ratio:rate1h
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[1h]))
+              / (sum(rate(cdc_probe_latency_seconds_count[1h])) + sum(rate(cdc_probe_timeouts_total[1h])))
+        - record: cdc_freshness:error_ratio:rate2h
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[2h]))
+              / (sum(rate(cdc_probe_latency_seconds_count[2h])) + sum(rate(cdc_probe_timeouts_total[2h])))
+        - record: cdc_freshness:error_ratio:rate6h
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[6h]))
+              / (sum(rate(cdc_probe_latency_seconds_count[6h])) + sum(rate(cdc_probe_timeouts_total[6h])))
+        - record: cdc_freshness:error_ratio:rate1d
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[1d]))
+              / (sum(rate(cdc_probe_latency_seconds_count[1d])) + sum(rate(cdc_probe_timeouts_total[1d])))
+        - record: cdc_freshness:error_ratio:rate3d
+          expr: |
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[3d]))
+              / (sum(rate(cdc_probe_latency_seconds_count[3d])) + sum(rate(cdc_probe_timeouts_total[3d])))
+        # Latency quantiles of successful probes, for dashboards and reports.
+        - record: cdc_freshness:latency_seconds:p50_5m
+          expr: histogram_quantile(0.50, sum by (le) (rate(cdc_probe_latency_seconds_bucket[5m])))
+        - record: cdc_freshness:latency_seconds:p99_5m
+          expr: histogram_quantile(0.99, sum by (le) (rate(cdc_probe_latency_seconds_bucket[5m])))
+        - record: cdc_freshness:latency_seconds:p99_1h
+          expr: histogram_quantile(0.99, sum by (le) (rate(cdc_probe_latency_seconds_bucket[1h])))
+        # Share of the error budget left, measured over the retained 3 days.
+        - record: cdc_freshness:error_budget_remaining:ratio_3d
+          expr: 1 - (cdc_freshness:error_ratio:rate3d / 0.01)
+
+        # --- alerts (same group, evaluated after the recording rules above) ---
+        - alert: CDCFreshnessErrorBudgetBurn
+          expr: |
+            cdc_freshness:error_ratio:rate1h > (14.4 * 0.01)
+              and cdc_freshness:error_ratio:rate5m > (14.4 * 0.01)
+          for: 2m
+          labels:
+            severity: critical
+            slo: cdc-freshness
+            window: 1h
+          annotations:
+            summary: CDC freshness SLO burning error budget 14.4x too fast (1h window)
+            description: >-
+              {{ $value | humanizePercentage }} of changes in the last hour did not
+              reach S3 within 60 s (budget: 1%).
+            runbook_url: https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCFreshnessErrorBudgetBurn.md
+        - alert: CDCFreshnessErrorBudgetBurn
+          expr: |
+            cdc_freshness:error_ratio:rate6h > (6 * 0.01)
+              and cdc_freshness:error_ratio:rate30m > (6 * 0.01)
+          for: 15m
+          labels:
+            severity: critical
+            slo: cdc-freshness
+            window: 6h
+          annotations:
+            summary: CDC freshness SLO burning error budget 6x too fast (6h window)
+            description: >-
+              {{ $value | humanizePercentage }} of changes in the last 6 hours did not
+              reach S3 within 60 s (budget: 1%).
+            runbook_url: https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCFreshnessErrorBudgetBurn.md
+        - alert: CDCFreshnessErrorBudgetBurn
+          expr: |
+            cdc_freshness:error_ratio:rate1d > (3 * 0.01)
+              and cdc_freshness:error_ratio:rate2h > (3 * 0.01)
+          for: 1h
+          labels:
+            severity: warning
+            slo: cdc-freshness
+            window: 1d
+          annotations:
+            summary: CDC freshness SLO burning error budget 3x too fast (1d window)
+            description: >-
+              {{ $value | humanizePercentage }} of changes in the last day did not
+              reach S3 within 60 s (budget: 1%).
+            runbook_url: https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCFreshnessErrorBudgetBurn.md
+        - alert: CDCFreshnessErrorBudgetBurn
+          expr: |
+            cdc_freshness:error_ratio:rate3d > (1 * 0.01)
+              and cdc_freshness:error_ratio:rate6h > (1 * 0.01)
+          for: 3h
+          labels:
+            severity: warning
+            slo: cdc-freshness
+            window: 3d
+          annotations:
+            summary: CDC freshness SLO error budget being used up (3d window)
+            description: >-
+              {{ $value | humanizePercentage }} of changes in the last 3 days did not
+              reach S3 within 60 s (budget: 1%).
+            runbook_url: https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCFreshnessErrorBudgetBurn.md
+        - alert: CDCProberDown
+          expr: |
+            absent(up{namespace="storage", pod=~"cdc-prober-.*"} == 1)
+              or sum(increase(cdc_probe_sent_total[10m])) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The CDC freshness prober is not probing; the SLO is unmeasured
+            description: No probes have been sent or the prober cannot be scraped.
+            runbook_url: https://github.com/codewith-megha/streamline-cdc-platform/blob/main/docs/runbooks/CDCProberDown.md

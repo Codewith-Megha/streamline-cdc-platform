@@ -48,6 +48,23 @@ $(VENV)/.installed: $(APP_DIR)/requirements.txt $(APP_DIR)/requirements-dev.txt
 	$(VENV)/bin/pip install -q -r $(APP_DIR)/requirements-dev.txt
 	touch $@
 
+.PHONY: slo
+slo: ## Print the CDC freshness SLI and probe latency percentiles (WINDOW=1h)
+	@scripts/measure-lag.sh
+
+.PHONY: grafana-password
+grafana-password: ## Print the Grafana admin password (http://127.0.0.1:3000, user admin)
+	@kubectl --context $(KUBE_CONTEXT) -n monitoring get secret grafana \
+		-o jsonpath='{.data.admin-password}' | base64 -d; echo
+
+.PHONY: alerts-discord
+alerts-discord: ## Send alerts to a Discord webhook (prompts for the URL; stored as a Secret, not in git)
+	@scripts/set-alert-webhook.sh discord
+
+.PHONY: alerts-slack
+alerts-slack: ## Send alerts to a Slack incoming webhook (prompts for the URL)
+	@scripts/set-alert-webhook.sh slack
+
 .PHONY: status
 status: ## Show nodes, Argo CD apps and unhealthy pods
 	@scripts/status.sh
@@ -65,7 +82,7 @@ s3-credentials: ## Print export lines for the in-cluster S3 credentials
 
 .PHONY: lint
 # Validation uses its own data dir so it never touches the real (S3) backend.
-lint: ## Static checks: terraform fmt/validate, helm lint, kustomize build, shellcheck
+lint: ## Static checks: terraform, helm, kustomize, shellcheck, promtool rule checks and tests
 	terraform fmt -check -recursive terraform
 	@for d in $(TF_DIRS); do \
 		echo "terraform validate $$d"; \
@@ -80,3 +97,5 @@ lint: ## Static checks: terraform fmt/validate, helm lint, kustomize build, shel
 	@for d in $(KUSTOMIZE_DIRS); do echo "kustomize build $$d"; kubectl kustomize $$d >/dev/null; done
 	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh; \
 	else echo "shellcheck not installed: skipping"; fi
+	@scripts/check-prom-rules.sh
+	@python3 scripts/check-embedded-configs.py gitops observability

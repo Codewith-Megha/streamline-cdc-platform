@@ -1,0 +1,37 @@
+# Custom exporter query for CloudNativePG: how much WAL each replication slot
+# holds back. Debezium's slot grows when it falls behind; at
+# max_slot_wal_keep_size (1 GiB) Postgres invalidates it.
+# Exposed as cnpg_cdc_replication_slots_retained_bytes / _active.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orders-db-monitoring
+  labels:
+    cnpg.io/reload: "" # CloudNativePG reloads the queries when this changes
+data:
+  queries.yaml: |
+    cdc_replication_slots:
+      query: |
+        SELECT slot_name,
+               slot_type,
+               COALESCE(database, '') AS database,
+               active::int AS active,
+               COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn), 0) AS retained_bytes
+        FROM pg_replication_slots
+      primary: true
+      metrics:
+        - slot_name:
+            usage: LABEL
+            description: Replication slot name
+        - slot_type:
+            usage: LABEL
+            description: physical or logical
+        - database:
+            usage: LABEL
+            description: Database of a logical slot
+        - active:
+            usage: GAUGE
+            description: 1 if a client (e.g. Debezium) is connected to the slot
+        - retained_bytes:
+            usage: GAUGE
+            description: WAL bytes the slot prevents Postgres from removing
