@@ -1,7 +1,8 @@
 # SLO: 99% of changes are visible in object storage within 60 seconds.
 #
 # SLI source: the CDC freshness prober (cdc_probe_*). Every probe is an event:
-#   good  = probes seen in S3 within 60 s   (histogram bucket le="60")
+#   good  = probes seen in S3 within 60 s   (histogram bucket le="60.0"; Prometheus 3
+#           normalises classic-histogram "le" labels to float form, so not le="60")
 #   total = probes seen in S3 at all + probes that timed out (300 s)
 # Error budget: 1% of probes.
 #
@@ -28,31 +29,31 @@ spec:
         # CDCProberDown alert covers that case.
         - record: cdc_freshness:error_ratio:rate5m
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[5m]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[5m]))
               / (sum(rate(cdc_probe_latency_seconds_count[5m])) + sum(rate(cdc_probe_timeouts_total[5m])))
         - record: cdc_freshness:error_ratio:rate30m
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[30m]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[30m]))
               / (sum(rate(cdc_probe_latency_seconds_count[30m])) + sum(rate(cdc_probe_timeouts_total[30m])))
         - record: cdc_freshness:error_ratio:rate1h
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[1h]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[1h]))
               / (sum(rate(cdc_probe_latency_seconds_count[1h])) + sum(rate(cdc_probe_timeouts_total[1h])))
         - record: cdc_freshness:error_ratio:rate2h
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[2h]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[2h]))
               / (sum(rate(cdc_probe_latency_seconds_count[2h])) + sum(rate(cdc_probe_timeouts_total[2h])))
         - record: cdc_freshness:error_ratio:rate6h
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[6h]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[6h]))
               / (sum(rate(cdc_probe_latency_seconds_count[6h])) + sum(rate(cdc_probe_timeouts_total[6h])))
         - record: cdc_freshness:error_ratio:rate1d
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[1d]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[1d]))
               / (sum(rate(cdc_probe_latency_seconds_count[1d])) + sum(rate(cdc_probe_timeouts_total[1d])))
         - record: cdc_freshness:error_ratio:rate3d
           expr: |
-            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60"}[3d]))
+            1 - sum(rate(cdc_probe_latency_seconds_bucket{le="60.0"}[3d]))
               / (sum(rate(cdc_probe_latency_seconds_count[3d])) + sum(rate(cdc_probe_timeouts_total[3d])))
         # Latency quantiles of successful probes, for dashboards and reports.
         - record: cdc_freshness:latency_seconds:p50_5m

@@ -31,7 +31,7 @@ CD app.
   Kafka → S3 sink → SeaweedFS.
 - Probes never seen within 300 s are counted as **timeouts**. Missing data is
   bad data, never "no data".
-- good = histogram bucket `le="60"`; total = seen + timed out.
+- good = histogram bucket `le="60.0"`; total = seen + timed out.
 - Per-hop signals were rejected as the SLI:
   - Debezium `MilliSecondsBehindSource` covers only the first hop.
   - Consumer-group lag counts records, not seconds.

@@ -18,7 +18,7 @@ q() { # q <promql> -> first value, or "n/a"
   curl -fsG "http://127.0.0.1:${PORT}/api/v1/query" --data-urlencode "query=$1" \
     | jq -r '.data.result[0].value[1] // "n/a"'
 }
-good="sum(increase(cdc_probe_latency_seconds_bucket{le=\"60\"}[${WINDOW}]))"
+good="sum(increase(cdc_probe_latency_seconds_bucket{le=\"60.0\"}[${WINDOW}]))"
 seen="sum(increase(cdc_probe_latency_seconds_count[${WINDOW}]))"
 lost="(sum(increase(cdc_probe_timeouts_total[${WINDOW}])) or vector(0))"
 pct() { awk -v v="$1" 'BEGIN { if (v == "n/a") print v; else printf "%.3f%%\n", v * 100 }'; }

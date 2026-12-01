@@ -109,3 +109,18 @@ def test_sigv4_matches_botocore(url: str) -> None:
             auth_mod.get_current_datetime = original
     assert request.headers["X-Amz-Date"] == ours["x-amz-date"]
     assert request.headers["Authorization"] == ours["authorization"]
+
+
+def test_slo_bucket_label_matches_the_recording_rules() -> None:
+    """observability/rules/slo-cdc-freshness.yaml selects le="60.0" (the format
+    prometheus_client exports and Prometheus 3 stores). If this changes, the SLO
+    rules silently return nothing, so keep the two in sync."""
+    from pathlib import Path
+
+    from prometheus_client import generate_latest
+
+    exported = generate_latest().decode()
+    assert 'cdc_probe_latency_seconds_bucket{le="60.0"}' in exported
+    rules = Path(__file__).resolve().parents[3] / "observability/rules/slo-cdc-freshness.yaml"
+    if rules.exists():  # not present in the Docker build context
+        assert 'cdc_probe_latency_seconds_bucket{le="60.0"}' in rules.read_text()
