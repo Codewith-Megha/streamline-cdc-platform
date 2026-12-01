@@ -3,7 +3,7 @@
 # SLI source: the CDC freshness prober (cdc_probe_*). Every probe is an event:
 #   good  = probes seen in S3 within 60 s   (histogram bucket le="60.0"; Prometheus 3
 #           normalises classic-histogram "le" labels to float form, so not le="60")
-#   total = probes seen in S3 at all + probes that timed out (300 s)
+#   total = probes seen in S3 at all + probes that timed out (120 s)
 # Error budget: 1% of probes.
 #
 # Alerting follows the multi-window, multi-burn-rate approach from the Google
