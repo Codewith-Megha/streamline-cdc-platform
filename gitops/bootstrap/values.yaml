@@ -109,8 +109,8 @@ apps:
       # Promote a new build by changing these two lines: the sha-<commit> tag
       # and digest come from the ci-app workflow summary for that commit.
       image:
-        tag: sha-d1fc323
-        digest: sha256:9548dbe9a88750a4f7e13f8d84176933ad9c83a1e0e17d2b36640379602e3c33
+        tag: sha-a3e4f02
+        digest: sha256:7ea1be8952b920bc026c7c8b68affe1703c4367342ff05e0a0cceefc46d0e9cf
   - name: kafka-connect
     namespace: streaming
     path: gitops/workloads/kafka-connect

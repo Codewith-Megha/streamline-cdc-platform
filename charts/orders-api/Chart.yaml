@@ -6,7 +6,7 @@ description: >-
 type: application
 version: 0.1.0
 # The image tag is set per environment in gitops/bootstrap/values.yaml.
-appVersion: "sha-d1fc323"
+appVersion: "sha-a3e4f02"
 home: https://github.com/codewith-megha/streamline-cdc-platform
 sources:
   - https://github.com/codewith-megha/streamline-cdc-platform/tree/main/apps/orders-api
