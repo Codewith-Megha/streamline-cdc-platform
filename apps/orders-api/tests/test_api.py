@@ -81,6 +81,7 @@ def test_missing_order_is_404(client: TestClient) -> None:
 def test_health_and_readiness() -> None:
     healthy = TestClient(create_app(FakeRepository(healthy=True)))
     assert healthy.get("/healthz").status_code == 200
+    assert healthy.get("/healthz").json()["version"]
     assert healthy.get("/readyz").status_code == 200
 
     db_down = TestClient(create_app(FakeRepository(healthy=False)))
