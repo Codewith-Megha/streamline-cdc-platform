@@ -4,3 +4,4 @@ namespace: streaming
 resources:
   - kafka.yaml
   - topics.yaml
+  - metrics.yaml
