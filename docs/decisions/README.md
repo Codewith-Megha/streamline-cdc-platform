@@ -14,3 +14,5 @@ context, decision, consequences. A superseded record is kept and marked, not del
 | [0006](0006-cloudnativepg.md) | CloudNativePG for Postgres | Accepted |
 | [0007](0007-kafka-connect-image-and-connectors.md) | Kafka Connect image: Debezium source, Aiven S3 sink, JSON | Accepted |
 | [0008](0008-cdc-credentials.md) | How the CDC pipeline gets its credentials | Accepted |
+| [0009](0009-supply-chain.md) | Supply chain: scan, SBOM, sign in CI; verify at admission | Accepted |
+| [0010](0010-argo-rollouts-canary.md) | Canary releases with Argo Rollouts | Accepted |

@@ -1,7 +1,7 @@
 # Architecture
 
-> Status: **Phase 2 (data path)** is done. Components from later phases are
-> marked *planned* and are not in the repo yet.
+> Status: **Phase 3 (CI/CD & supply chain)** is done. Components from later
+> phases are marked *planned* and are not in the repo yet.
 
 ## Data path
 
@@ -32,21 +32,45 @@ old row for updates.
 Objects are stored as `s3://cdc-events/cdc.public.orders/dt=YYYY-MM-DD/hr=HH/<partition>-<start offset>.jsonl.gz`
 (Hive-style partitions, in UTC).
 
+## Supply chain and delivery
+
+```mermaid
+flowchart LR
+  dev["git push"] --> ciapp["ci-app<br/>pytest · build · Trivy gate<br/>Syft SBOM · push sha-tag<br/>cosign keyless sign + attest"]
+  dev --> ciiac["ci-iac<br/>gitleaks · tf fmt/validate · tflint<br/>Checkov · Trivy config · lint"]
+  ciapp --> ghcr[("GHCR<br/>image + signature + SBOM")]
+  ciapp -. "Fulcio cert,<br/>Rekor entry" .-> sig[("Sigstore")]
+  bump["PR: bump tag@digest<br/>gitops/bootstrap/values.yaml"] --> argo["Argo CD"]
+  argo --> kyv{"Kyverno admission"}
+  kyv -- "verify signature<br/>(GHCR + Sigstore)" --> ghcr
+  kyv -- "admit, pin digest" --> ro["Argo Rollouts canary<br/>50% → smoke test → 30 s → 100%"]
+  tag["tag vX.Y.Z"] --> rel["release: verify,<br/>re-tag same digest"] --> ghcr
+```
+
+- **Build once, promote by digest:** CI publishes `sha-<commit>`. Git pins
+  `tag@digest`. A release adds a version tag to the *same* digest.
+- **Admission policies** (`gitops/platform/policies/`):
+  - signed images only, for `ghcr.io/codewith-megha/*`;
+  - requests and limits required on every container;
+  - no `:latest` or untagged images.
+
+  See [ADR 0009](decisions/0009-supply-chain.md).
+- **Canary** (`charts/orders-api`): see [ADR 0010](decisions/0010-argo-rollouts-canary.md).
+
 ## Platform layers
 
 ```mermaid
 flowchart TB
   subgraph laptop["Laptop (Docker)"]
     make["make up"] --> tf1["terraform/local/cluster<br/>(local state)"]
-    make --> img["scripts/build-images.sh<br/>(orders-api, kafka-connect)"]
     make --> tf2["terraform/local/bootstrap<br/>(state in S3)"]
     subgraph kind["kind: 1 control plane + 2 workers"]
       sw["storage: SeaweedFS"]
       argo["argocd: Argo CD + root app"]
       subgraph waves["Argo CD apps, by sync wave"]
-        w0["0 namespaces"] --> w1["1 cnpg-operator, strimzi-operator"]
-        w1 --> w2["2 postgres, kafka"]
-        w2 --> w3["3 orders-api, kafka-connect"]
+        w0["0 namespaces"] --> w1["1 cnpg-operator, strimzi-operator,<br/>argo-rollouts, kyverno"]
+        w1 --> w2["2 policies, postgres, kafka"]
+        w2 --> w3["3 orders-api (chart), kafka-connect"]
       end
     end
     tf1 --> kind
@@ -65,19 +89,17 @@ flowchart TB
 2. **Cluster stack** (local state) creates kind and SeaweedFS. SeaweedFS gets
    the buckets `terraform-state` and `cdc-events` and two identities:
    `platform-admin`, and `kafka-connect`, which is limited to `cdc-events`.
-3. **`build-images.sh`** builds orders-api and the Kafka Connect image and loads
-   them into kind. Phase 3 replaces this with signed images from GHCR.
-4. **Bootstrap stack** (S3 state) installs Argo CD and the root Application.
-5. **Argo CD** syncs in waves:
+3. **Bootstrap stack** (S3 state) installs Argo CD and the root Application.
+4. **Argo CD** syncs in waves. Our images are pulled from GHCR, already built and signed by CI:
 
    | Wave | Applications | What they create |
    |---|---|---|
    | 0 | `namespaces` | `orders`, `streaming`, `cnpg-system`, with LimitRanges and Pod Security labels |
-   | 1 | `cnpg-operator`, `strimzi-operator` | operators and their CRDs (OCI Helm charts) |
-   | 2 | `postgres`, `kafka` | `orders-db` cluster; Kafka `cdc` (3 KRaft nodes) and topics |
-   | 3 | `orders-api`, `kafka-connect` | API, load generator, Connect worker and the 2 connectors |
+   | 1 | `cnpg-operator`, `strimzi-operator`, `argo-rollouts`, `kyverno` | operators, controllers and their CRDs (OCI Helm charts) |
+   | 2 | `policies`, `postgres`, `kafka` | Kyverno policies; `orders-db` cluster; Kafka `cdc` (3 KRaft nodes) and topics |
+   | 3 | `orders-api`, `kafka-connect` | API Rollout and load generator (chart); Connect worker and the 2 connectors |
 
-6. `wait-for-argocd.sh` blocks until every app in `gitops/bootstrap/values.yaml`
+5. `wait-for-argocd.sh` blocks until every app in `gitops/bootstrap/values.yaml`
    is Synced and Healthy.
 
 ## Where things live
@@ -87,7 +109,9 @@ flowchart TB
 | `storage` | SeaweedFS, S3 credential Secrets | Terraform |
 | `argocd` | Argo CD | Terraform (Helm) |
 | `cnpg-system` | CloudNativePG operator | Argo CD (`cnpg-operator`) |
-| `orders` | `orders-db` (Postgres), orders-api, orders-loadgen | Argo CD |
+| `orders` | `orders-db` (Postgres), orders-api (Rollout), orders-loadgen | Argo CD |
+| `kyverno` | Kyverno admission and reports controllers | Argo CD (`kyverno`, `policies`) |
+| `argo-rollouts` | Argo Rollouts controller | Argo CD (`argo-rollouts`) |
 | `streaming` | Strimzi operator, Kafka `cdc`, Kafka Connect `cdc`, topics, connectors | Argo CD |
 
 ## Credentials
@@ -109,8 +133,6 @@ No secret value is in git. See [ADR 0008](decisions/0008-cdc-credentials.md).
 | orders-api (+ OpenAPI docs) | http://127.0.0.1:8081/docs | none (local demo) |
 | S3 API (SeaweedFS) | http://127.0.0.1:8333 | `make s3-credentials` |
 
-## Planned (Phases 3–7)
-- Signed images on GHCR, enforced by Kyverno.
-- Argo Rollouts canary for orders-api.
-- Prometheus metrics and the replication-lag SLO.
+## Planned (Phases 4–7)
+- Prometheus metrics and the replication-lag SLO, with Prometheus-based canary analysis.
 - KEDA consumer scaling, chaos experiments, Velero DR, and the AWS modules.
