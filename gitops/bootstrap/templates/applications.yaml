@@ -25,6 +25,12 @@ spec:
     repoURL: {{ required "repoURL is required" $.Values.repoURL | quote }}
     targetRevision: {{ $.Values.revision | quote }}
     path: {{ required "each app needs a path or a chart" .path }}
+    {{- with .values }}
+    # A path that holds a Helm chart (e.g. charts/orders-api) can take values too.
+    helm:
+      valuesObject:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
   {{- end }}
   destination:
     server: https://kubernetes.default.svc
