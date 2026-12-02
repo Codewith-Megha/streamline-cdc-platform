@@ -55,7 +55,7 @@ variable "seaweedfs_image" {
 variable "s3_buckets" {
   description = "Buckets SeaweedFS creates on startup if they do not exist."
   type        = list(string)
-  default     = ["terraform-state", "cdc-events"]
+  default     = ["terraform-state", "cdc-events", "velero-backups"]
 }
 
 variable "s3_storage_size" {

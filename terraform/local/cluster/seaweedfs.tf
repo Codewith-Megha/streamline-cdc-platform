@@ -42,6 +42,11 @@ resource "random_password" "s3_cdc_prober_secret_key" {
   special = false
 }
 
+resource "random_password" "s3_velero_secret_key" {
+  length  = 40
+  special = false
+}
+
 locals {
   # Least-privilege identity for the Kafka Connect S3 sink: it can only read,
   # write and list its own bucket. SeaweedFS scopes actions as "<Action>:<bucket>".
@@ -49,6 +54,9 @@ locals {
   s3_kafka_connect_bucket        = "cdc-events"
   # Read-only identity for the CDC freshness prober (Phase 4 SLI).
   s3_cdc_prober_access_key_id = "cdc-prober"
+  # Velero (Phase 6 DR drill): read/write on its own backup bucket only.
+  s3_velero_access_key_id = "velero"
+  s3_velero_bucket        = "velero-backups"
 }
 
 resource "kubernetes_secret_v1" "s3_config" {
@@ -87,6 +95,14 @@ resource "kubernetes_secret_v1" "s3_config" {
           }]
           actions = [for a in ["Read", "List"] : "${a}:${local.s3_kafka_connect_bucket}"]
         },
+        {
+          name = local.s3_velero_access_key_id
+          credentials = [{
+            accessKey = local.s3_velero_access_key_id
+            secretKey = random_password.s3_velero_secret_key.result
+          }]
+          actions = [for a in ["Read", "Write", "List"] : "${a}:${local.s3_velero_bucket}"]
+        },
       ]
     })
   }
@@ -120,6 +136,37 @@ resource "kubernetes_secret_v1" "s3_cdc_prober" {
   data = {
     "access-key-id"     = local.s3_cdc_prober_access_key_id
     "secret-access-key" = random_password.s3_cdc_prober_secret_key.result
+  }
+}
+
+# Velero's namespace is created here rather than by Argo CD, because its S3
+# credentials must exist before Argo CD installs Velero (same reason as
+# "storage"). Velero's node agent mounts the kubelet's pod directories
+# (hostPath) to copy volume data, which Pod Security "baseline" forbids.
+resource "kubernetes_namespace_v1" "velero" {
+  metadata {
+    name = "velero"
+    labels = {
+      "app.kubernetes.io/part-of"          = "streamline-cdc-platform"
+      "pod-security.kubernetes.io/enforce" = "privileged"
+      "pod-security.kubernetes.io/warn"    = "baseline"
+    }
+  }
+}
+
+# AWS-style credentials file, the format the Velero AWS plugin reads.
+resource "kubernetes_secret_v1" "s3_velero" {
+  metadata {
+    name      = "velero-s3"
+    namespace = kubernetes_namespace_v1.velero.metadata[0].name
+    labels    = local.s3_labels
+  }
+  data = {
+    "cloud" = <<-EOT
+      [default]
+      aws_access_key_id = ${local.s3_velero_access_key_id}
+      aws_secret_access_key = ${random_password.s3_velero_secret_key.result}
+    EOT
   }
 }
 
