@@ -109,3 +109,13 @@ def test_metrics_count_requests_by_route_template(client: TestClient) -> None:
     assert 'http_requests_total{method="GET",route="/orders/{order_id}",status="200"}' in body
     assert 'http_requests_total{method="GET",route="/orders/{order_id}",status="404"}' in body
     assert 'route="/metrics' not in body  # scrapes are not counted
+
+
+def test_loadgen_stops_after_duration(monkeypatch) -> None:
+    from orders_api import loadgen
+
+    calls = []
+    monkeypatch.setattr(loadgen, "_call", lambda method, url, body=None: calls.append(method) or
+                        {"id": len(calls), "status": "created"})
+    sent = loadgen.run("http://x", rate=200, duration=0.2)
+    assert 0 < sent <= 60  # stopped by the deadline, not by an iteration count

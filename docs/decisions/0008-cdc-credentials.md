@@ -16,7 +16,7 @@ in git; Secrets are generated at bootstrap.
 - Connector configs reference them as `${secrets:<ns>/<name>:<key>}`.
   Strimzi's `KubernetesSecretConfigProvider` resolves these at runtime, inside
   the Connect worker.
-- RBAC (`gitops/workloads/kafka-connect/rbac.yaml`) lets the Connect service
+- RBAC (`gitops/workloads/kafka-connect/base/rbac.yaml`) lets the Connect service
   account `get` exactly those two Secrets, by name, and nothing else.
 
 ## Consequences

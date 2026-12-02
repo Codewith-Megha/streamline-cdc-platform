@@ -48,6 +48,8 @@ spec:
       - name: orders-db-monitoring
         key: queries.yaml
 
+  # VPA target 78m / 137Mi (ADR 0013). shared_buffers is 128MB, so keep
+  # room above it for connections and the page cache.
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
+    requests: { cpu: 80m, memory: 192Mi }
     limits: { cpu: "1", memory: 512Mi }

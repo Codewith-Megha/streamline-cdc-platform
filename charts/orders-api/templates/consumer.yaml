@@ -1,0 +1,115 @@
+{{- if .Values.consumer.enabled }}
+{{- $c := .Values.consumer }}
+# orders-consumer: Kafka consumer of the CDC topic, scaled by KEDA.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-consumer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+    app.kubernetes.io/name: orders-consumer
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=The digest is set per environment in gitops/bootstrap/values.yaml (image.digest)
+spec:
+  # No `replicas:` on purpose: KEDA's HorizontalPodAutoscaler owns it, and a
+  # value here would make Argo CD and the HPA fight over the field.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders-consumer
+  template:
+    metadata:
+      labels:
+        {{- include "orders-api.labels" . | nindent 8 }}
+        app.kubernetes.io/name: orders-consumer
+    spec:
+      automountServiceAccountToken: false
+      # Give the consumer time to leave the group cleanly (commit + rebalance).
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: consumer
+          image: {{ include "orders-api.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "orders_api.consumer"]
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: {{ $c.bootstrapServers | quote }}
+            - name: KAFKA_TOPIC
+              value: {{ $c.topic | quote }}
+            - name: KAFKA_GROUP_ID
+              value: {{ $c.groupId | quote }}
+            - name: PROCESSING_MS
+              value: {{ $c.processingMs | quote }}
+          ports:
+            - name: metrics
+              containerPort: 9103
+          livenessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 10
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+---
+# Scale on the consumer group's lag in Kafka, read by KEDA directly from the
+# brokers: replicas = ceil(lag / lagThreshold), between min and max.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: orders-consumer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: orders-consumer
+  minReplicaCount: {{ $c.autoscaling.minReplicas }}
+  maxReplicaCount: {{ $c.autoscaling.maxReplicas }}
+  pollingInterval: {{ $c.autoscaling.pollingInterval }}
+  cooldownPeriod: {{ $c.autoscaling.cooldownPeriod }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          # Avoid flapping: shrink only after lag has stayed low for a while,
+          # and by at most one replica per 30 s.
+          stabilizationWindowSeconds: {{ $c.autoscaling.scaleDownStabilizationSeconds }}
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 30
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ $c.bootstrapServers | quote }}
+        consumerGroup: {{ $c.groupId | quote }}
+        topic: {{ $c.topic | quote }}
+        lagThreshold: {{ $c.autoscaling.lagThreshold | quote }}
+        offsetResetPolicy: earliest
+        # Never ask for more consumers than there are partitions.
+        allowIdleConsumers: "false"
+{{- if .Values.monitoring.podMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: orders-consumer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orders-api.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders-consumer
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+{{- end }}
+{{- end }}

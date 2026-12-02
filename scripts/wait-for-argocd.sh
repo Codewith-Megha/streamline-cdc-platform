@@ -7,12 +7,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # Kafka (3 nodes) and Kafka Connect take a few minutes on a cold start.
 TIMEOUT="${TIMEOUT:-900}"
-# Applications the app-of-apps must have produced before we call it done:
-# the root plus every `- name:` entry under `apps:` in gitops/bootstrap/values.yaml.
-mapfile -t EXPECTED_APPS < <(
-  echo root
-  sed -n 's/^  - name: \([a-z0-9-]*\).*/\1/p' "${REPO_ROOT}/gitops/bootstrap/values.yaml"
-)
+# Done when the root app and every Application it created are Synced and
+# Healthy. The root app's health already waits for its children (custom
+# health check in terraform/local/bootstrap/values/argocd.yaml), so this works
+# for any profile without listing apps here.
 
 k() { kubectl --context "${KUBE_CONTEXT}" -n argocd "$@"; }
 
@@ -21,16 +19,14 @@ app_status() {
     jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.sync.status}{" "}{.status.health.status}{"\n"}{end}'
 }
 
-log "Waiting up to ${TIMEOUT}s for ${#EXPECTED_APPS[@]} Argo CD applications to be Synced and Healthy"
+log "Waiting up to ${TIMEOUT}s for the Argo CD applications to be Synced and Healthy"
 deadline=$(( $(date +%s) + TIMEOUT ))
 while :; do
   status="$(app_status 2>/dev/null || true)"
   ok=1
-  for app in "${EXPECTED_APPS[@]}"; do
-    grep -qx "${app} Synced Healthy" <<<"${status}" || ok=0
-  done
-  # Any app that exists must also be Synced/Healthy, not just the expected ones.
-  if [ -n "${status}" ] && grep -vq ' Synced Healthy$' <<<"${status}"; then ok=0; fi
+  grep -qx "root Synced Healthy" <<<"${status}" || ok=0
+  # Every app that exists must be Synced/Healthy, and there must be children.
+  if [ -z "${status}" ] || grep -vq ' Synced Healthy$' <<<"${status}" || [ "$(wc -l <<<"${status}")" -lt 2 ]; then ok=0; fi
 
   if [ "${ok}" -eq 1 ]; then
     echo "${status}" | awk '{ printf "  %-18s %-10s %s\n", $1, $2, $3 }'

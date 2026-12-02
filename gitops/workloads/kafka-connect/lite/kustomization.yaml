@@ -1,0 +1,28 @@
+# Lite profile: Connect's internal topics at replication factor 1 (one broker)
+# and a smaller heap.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+patches:
+  - target: { kind: KafkaConnect, name: cdc }
+    patch: |
+      - op: replace
+        path: /spec/config/config.storage.replication.factor
+        value: 1
+      - op: replace
+        path: /spec/config/offset.storage.replication.factor
+        value: 1
+      - op: replace
+        path: /spec/config/status.storage.replication.factor
+        value: 1
+      - op: replace
+        path: /spec/resources
+        value:
+          requests: { cpu: 100m, memory: 768Mi }
+          limits: { cpu: "1", memory: 1Gi }
+      - op: replace
+        path: /spec/jvmOptions
+        value:
+          "-Xms": 384m
+          "-Xmx": 384m

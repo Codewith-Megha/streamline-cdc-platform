@@ -2,4 +2,4 @@ apiVersion: v2
 name: root-app
 description: The single Argo CD Application that Terraform creates; it points Argo CD at gitops/bootstrap.
 type: application
-version: 0.2.0
+version: 0.3.0
