@@ -15,7 +15,7 @@ patches:
       - op: replace
         path: /spec/resources
         value:
-          requests: { cpu: 200m, memory: 640Mi }
+          requests: { cpu: 125m, memory: 640Mi }
           limits: { cpu: "1", memory: 896Mi }
       - op: replace
         path: /spec/jvmOptions

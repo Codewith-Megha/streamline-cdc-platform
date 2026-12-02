@@ -63,8 +63,8 @@ spec:
             - name: s3-credentials
               mountPath: /etc/cdc-prober/s3
               readOnly: true
-          resources:
-            requests: { cpu: 20m, memory: 48Mi }
+          resources: # VPA target 11m / 47Mi (ADR 0013)
+            requests: { cpu: 10m, memory: 64Mi }
             limits: { cpu: 200m, memory: 128Mi }
           securityContext:
             allowPrivilegeEscalation: false

@@ -206,7 +206,8 @@ resource "kubernetes_deployment_v1" "seaweedfs" {
           }
 
           resources {
-            requests = { cpu = "50m", memory = "128Mi" }
+            # VPA target 23m / 214Mi (docs/decisions/0013-rightsizing-and-lite-profile.md)
+            requests = { cpu = "25m", memory = "256Mi" }
             limits   = { cpu = "500m", memory = "512Mi" }
           }
 

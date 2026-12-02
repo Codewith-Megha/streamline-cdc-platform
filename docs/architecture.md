@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: **Phase 4 (observability & SLOs)** is done. Components from later
+> Status: **Phase 5 (scaling & efficiency)** is done. Components from later
 > phases are marked *planned* and are not in the repo yet.
 
 ## Data path
@@ -62,6 +62,28 @@ flowchart LR
 See [ADR 0011](decisions/0011-observability-and-slo.md) for the design and a
 measured outage timeline.
 
+## Autoscaling, right-sizing and profiles
+
+```mermaid
+flowchart LR
+  k[("Kafka<br/>cdc.public.orders, 3 partitions")] --> c["orders-consumer<br/>1–3 replicas"]
+  keda["KEDA kafka scaler"] -- "reads group lag<br/>from the brokers" --> k
+  keda -- "HPA: ceil(lag/100), max 3" --> c
+  ms["metrics-server"] --> vpa["VPA recommender<br/>(updateMode Off)"]
+  gl["Goldilocks"] -- "creates VPAs for<br/>Deployments, Rollouts" --> vpa
+  vpa -- "advice: make rightsizing" --> git[("git: requests/limits")]
+```
+
+| Piece | Where |
+|---|---|
+| Consumer + ScaledObject | `charts/orders-api/templates/consumer.yaml` |
+| KEDA, metrics-server, VPA, Goldilocks | apps in `gitops/bootstrap/values.yaml` (wave 1–2) |
+| VPAs for operator-managed workloads | `gitops/platform/rightsizing/vpas.yaml` |
+| Profiles (`full`, `lite`) | `profile` in `gitops/bootstrap/values.yaml`, per-app `profiles:` and `lite:`; Kafka/Connect overlays in `*/lite/` |
+
+See [ADR 0012](decisions/0012-keda-lag-autoscaling.md) and
+[ADR 0013](decisions/0013-rightsizing-and-lite-profile.md).
+
 ## Supply chain and delivery
 
 ```mermaid
@@ -98,9 +120,9 @@ flowchart TB
       sw["storage: SeaweedFS"]
       argo["argocd: Argo CD + root app"]
       subgraph waves["Argo CD apps, by sync wave"]
-        w0["0 namespaces"] --> w1["1 cnpg-operator, strimzi-operator,<br/>argo-rollouts, kyverno, monitoring"]
-        w1 --> w2["2 policies, observability, postgres, kafka"]
-        w2 --> w3["3 orders-api (chart), kafka-connect, cdc-prober"]
+        w0["0 namespaces"] --> w1["1 operators, argo-rollouts, kyverno,<br/>monitoring, keda, metrics-server, vpa"]
+        w1 --> w2["2 policies, observability, goldilocks,<br/>postgres, kafka"]
+        w2 --> w3["3 orders-api + consumer (chart), kafka-connect,<br/>cdc-prober, rightsizing"]
       end
     end
     tf1 --> kind
@@ -139,9 +161,11 @@ flowchart TB
 | `storage` | SeaweedFS, S3 credential Secrets | Terraform |
 | `storage` | cdc-prober (needs the read-only S3 Secret generated here) | Argo CD (`cdc-prober`) |
 | `monitoring` | Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter; our rules/dashboards | Argo CD (`monitoring`, `observability`) |
+| `keda` | KEDA operator, metrics API server, webhooks | Argo CD (`keda`) |
+| `rightsizing` | VPA recommender, Goldilocks controller + dashboard | Argo CD (`vpa`, `goldilocks`, `rightsizing`) |
 | `argocd` | Argo CD | Terraform (Helm) |
 | `cnpg-system` | CloudNativePG operator | Argo CD (`cnpg-operator`) |
-| `orders` | `orders-db` (Postgres), orders-api (Rollout), orders-loadgen | Argo CD |
+| `orders` | `orders-db` (Postgres), orders-api (Rollout), orders-loadgen, orders-consumer (KEDA) | Argo CD |
 | `kyverno` | Kyverno admission and reports controllers | Argo CD (`kyverno`, `policies`) |
 | `argo-rollouts` | Argo Rollouts controller | Argo CD (`argo-rollouts`) |
 | `streaming` | Strimzi operator, Kafka `cdc`, Kafka Connect `cdc`, topics, connectors | Argo CD |
@@ -169,5 +193,5 @@ No secret value is in git. See [ADR 0008](decisions/0008-cdc-credentials.md).
 | orders-api (+ OpenAPI docs) | http://127.0.0.1:8081/docs | none (local demo) |
 | S3 API (SeaweedFS) | http://127.0.0.1:8333 | `make s3-credentials` |
 
-## Planned (Phases 5–7)
-- KEDA consumer scaling, chaos experiments, Velero DR, and the AWS modules.
+## Planned (Phases 6–7)
+- Chaos experiments, Velero DR, and the AWS modules.
