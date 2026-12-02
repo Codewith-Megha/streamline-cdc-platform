@@ -73,11 +73,13 @@ while :; do
   lag="$(k get hpa "${hpa}" -o jsonpath='{.status.currentMetrics[0].external.current.averageValue}' 2>/dev/null || true)"
   replicas="$(k get deploy orders-consumer -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
   replicas="${replicas:-0}"
-  case "$(k get job "${job}" -o jsonpath='{.status.conditions[0].type}' 2>/dev/null || true)" in
-    Complete) phase="done" ;;
-    Failed) phase="failed" ;;
-    *) phase="running" ;;
-  esac
+  # Count-based: on recent Kubernetes the first Job condition is
+  # SuccessCriteriaMet, not Complete, so don't rely on condition order.
+  succeeded="$(k get job "${job}" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
+  failed="$(k get job "${job}" -o jsonpath='{.status.failed}' 2>/dev/null || true)"
+  if [ "${succeeded:-0}" -ge 1 ]; then phase="done"
+  elif [ "${failed:-0}" -ge 1 ]; then phase="failed"
+  else phase="running"; fi
   line="${lag:-?} ${replicas} ${phase}"
   if [ "${line}" != "${last}" ]; then
     printf '  %-7s %-12s %-10s %s\n' "+${now}s" "${lag:-?}" "${replicas}" "${phase}"
@@ -92,8 +94,10 @@ while :; do
   sleep 5
 done
 
+sent="$(k logs "job/${job}" 2>/dev/null | sed -n 's/.*done: \([0-9]*\) orders.*/\1/p' | tail -n1)"
 echo
 log "Summary"
+echo "  burst orders sent:       ${sent:-?} in ${BURST_SECONDS}s (plus ~2/s background load)"
 echo "  max replicas:            ${max_replicas}"
 echo "  first scale-out after:   ${first_scale_up:-never} s"
 echo "  back to 1 replica after: ${back_to_min:-not within ${TIMEOUT}s} s (burst lasted ${BURST_SECONDS}s)"

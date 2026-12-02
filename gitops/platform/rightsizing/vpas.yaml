@@ -1,22 +1,9 @@
 # Recommendation-only VPAs (updateMode "Off": nothing is resized automatically)
-# for workloads Goldilocks does not cover. Goldilocks creates VPAs only for
-# Deployments/StatefulSets/DaemonSets in labelled namespaces; these four are
-# managed by an Argo Rollout and by operators (Strimzi, CloudNativePG), whose
-# custom resources expose the /scale subresource that VPA uses to find pods.
+# for workloads Goldilocks does not cover. Goldilocks creates VPAs for
+# Deployments, StatefulSets, DaemonSets and Argo Rollouts in labelled
+# namespaces; these three are managed by operators (Strimzi, CloudNativePG),
+# whose custom resources expose the /scale subresource that VPA uses to find pods.
 # Read the advice with: make rightsizing
-apiVersion: autoscaling.k8s.io/v1
-kind: VerticalPodAutoscaler
-metadata:
-  name: orders-api
-  namespace: orders
-spec:
-  targetRef:
-    apiVersion: argoproj.io/v1alpha1
-    kind: Rollout
-    name: orders-api
-  updatePolicy:
-    updateMode: "Off"
----
 apiVersion: autoscaling.k8s.io/v1
 kind: VerticalPodAutoscaler
 metadata:

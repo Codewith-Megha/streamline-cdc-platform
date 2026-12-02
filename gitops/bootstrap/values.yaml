@@ -275,6 +275,11 @@ apps:
         enabled: false
       recommender:
         replicas: 1
+        # Defaults floor every recommendation at 250Mi / 25m, which hides the
+        # real usage of small containers; lower floors give useful advice.
+        extraArgs:
+          - --pod-recommendation-min-memory-mb=16
+          - --pod-recommendation-min-cpu-millicores=5
         resources:
           requests: { cpu: 50m, memory: 128Mi }
           limits: { cpu: 500m, memory: 256Mi }
