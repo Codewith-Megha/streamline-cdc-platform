@@ -20,8 +20,8 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 | 2. Data path | CloudNativePG, orders-api + load generator, Strimzi Kafka, Debezium, S3 sink | ✅ done |
 | 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ✅ done |
 | 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ✅ done |
-| 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ⏳ next |
-| 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | planned |
+| 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ✅ done |
+| 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | ⏳ next |
 | 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | planned |
 
 ## Architecture
@@ -34,6 +34,8 @@ flowchart LR
   dbz --> k[("Kafka 4.3 KRaft<br/>Strimzi, 3 nodes")]
   k --> sink["S3 sink<br/>Kafka Connect"]
   sink --> s3[("SeaweedFS<br/>s3://cdc-events")]
+  k --> cons["orders-consumer<br/>1–3 replicas"]
+  keda{"KEDA<br/>consumer-group lag"} -. "scales" .-> cons
 
   subgraph delivery["Supply chain and delivery"]
     direction LR
@@ -69,6 +71,8 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | Kyverno | 1.20.0 (chart 3.10.0) | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 | Argo Rollouts | 1.10.2 (chart 2.43.12) | [ADR 0010](docs/decisions/0010-argo-rollouts-canary.md) |
 | kube-prometheus-stack (Prometheus / Grafana) | 94.3.0 (3.16.0 / 13.3.2) | [ADR 0011](docs/decisions/0011-observability-and-slo.md) |
+| KEDA | 2.21.1 | [ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md) |
+| metrics-server / VPA (recommender) / Goldilocks | 0.9.0 / 1.8.1 / 4.16 | [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md) |
 | Trivy / Checkov / gitleaks / Syft / cosign | 0.76.2 / 3.4.12 / 8.30.1 / via sbom-action 0.24.4 / 3.1.6 | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 
 ## Quickstart
@@ -84,9 +88,11 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-**Memory:** the full platform uses about **9.5 GiB** (see [Results](#results)).
-Give Docker **at least 12 GB** (a 16 GB laptop works). An 8 GB lite profile,
-with monitoring optional, comes in Phase 5.
+**Memory:** the full profile uses about **FULLMEM GiB** and needs a **16 GB
+laptop** with **12 GB** given to Docker/WSL. On an **8 GB laptop**, use the
+**lite profile** (`PROFILE=lite make up`, about LITEMEM GiB): one Kafka broker,
+and no monitoring or right-sizing tools. See [Results](#results) and
+[Lite profile](#lite-profile-8-gb-laptops).
 
 **Windows:** run everything inside **WSL2 (Ubuntu)** with Docker Desktop's WSL
 integration turned on. Clone the repo into the Linux home folder (`~`), not
@@ -112,8 +118,8 @@ Push your branch before running `make up`.
 make up
 ```
 
-`make up` creates everything and blocks until all 14 Argo CD apps are Synced
-and Healthy. Our two images are not built locally: the cluster pulls the
+`make up` creates everything and blocks until all Argo CD apps (18 in the full
+profile) are Synced and Healthy. Our two images are not built locally: the cluster pulls the
 versions that CI built, scanned and signed, pinned by digest in `gitops/`, and
 Kyverno checks their signatures before they run. The first run downloads about
 2.5 GB of images. It is idempotent: run it again to converge.
@@ -222,6 +228,54 @@ cosign verify ghcr.io/codewith-megha/streamline-orders-api:sha-a3e4f02 \
 Optional: push a tag `vX.Y.Z`, and **release** verifies the signature for that
 commit and re-tags the same digest as `X.Y.Z` (build once, promote).
 
+### Watch it autoscale (KEDA)
+
+```bash
+make scale-demo
+```
+
+The demo adds a burst of 40 orders/s for 3 minutes on top of the normal load.
+It prints the consumer group's lag and the number of `orders-consumer` replicas
+while KEDA scales out (up to 3, one per partition), the backlog drains, and the
+consumer scales back to 1. See [ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md).
+
+### Right-size it (VPA + Goldilocks)
+
+```bash
+make rightsizing
+```
+
+This prints VPA recommendations next to each container's current requests.
+
+```bash
+make goldilocks
+```
+
+This opens the Goldilocks dashboard on http://127.0.0.1:8085. VPA only
+*recommends*; the recommendations were applied to the manifests as a reviewed
+change. See [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md).
+
+### Lite profile (8 GB laptops)
+
+```bash
+make down
+```
+
+```bash
+PROFILE=lite make up
+```
+
+| | full | lite |
+|---|---|---|
+| Kafka | 3 KRaft nodes, RF 3, `min.insync.replicas` 2 | 1 node, RF 1 (no failover) |
+| Monitoring, SLO prober, dashboards, alerts | yes | no |
+| VPA / Goldilocks | yes | no |
+| Kyverno, Argo Rollouts, KEDA, metrics-server | yes | yes |
+| Docker/WSL memory to give | 12 GB | LITEWSL |
+
+Switching profiles needs `make down` first, because Kafka can't lower a topic's
+replication factor in place.
+
 ### Tear down
 
 ```bash
@@ -233,8 +287,10 @@ make down
 | Target | What it does |
 |---|---|
 | `prereqs` | Check tools, Docker and memory |
-| `up` | Cluster + S3 + images + Argo CD, then wait until all apps are Synced/Healthy |
+| `up` | Cluster + S3 + Argo CD, then wait until all apps are Synced/Healthy (`PROFILE=lite` for 8 GB) |
 | `demo` | Insert an order and time how long it takes to land in S3 |
+| `scale-demo` | Burst load and watch KEDA scale `orders-consumer` on Kafka lag |
+| `rightsizing` / `goldilocks` | VPA recommendations in the terminal / the Goldilocks dashboard |
 | `slo` | Freshness SLI, p50/p95/p99 probe latency and error budget, from Prometheus (`WINDOW=1h`) |
 | `grafana-password` | Print the Grafana admin password |
 | `alerts-discord` / `alerts-slack` | Send alerts to a chat webhook (URL stored as a Secret, not in git) |

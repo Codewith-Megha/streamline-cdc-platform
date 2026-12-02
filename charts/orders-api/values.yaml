@@ -45,8 +45,9 @@ service:
     enabled: true
     port: 30081
 
+# Right-sized from VPA recommendations (VPA target 126m / 104Mi; see ADR 0013).
 resources:
-  requests: { cpu: 50m, memory: 96Mi }
+  requests: { cpu: 125m, memory: 112Mi }
   limits: { cpu: 500m, memory: 192Mi }
 
 # Prometheus scraping (needs the monitoring.coreos.com CRDs).
@@ -74,8 +75,8 @@ securityContext:
 loadgen:
   enabled: true
   ordersPerSecond: "2"
-  resources:
-    requests: { cpu: 20m, memory: 48Mi }
+  resources: # VPA target 11m / 22Mi
+    requests: { cpu: 10m, memory: 32Mi }
     limits: { cpu: 200m, memory: 96Mi }
 
 # orders-consumer: processes CDC events from Kafka, scaled by KEDA on the
@@ -97,6 +98,6 @@ consumer:
     pollingInterval: 10
     cooldownPeriod: 60
     scaleDownStabilizationSeconds: 60
-  resources:
-    requests: { cpu: 50m, memory: 64Mi }
+  resources: # VPA target 11m / 34Mi per replica (bursts included)
+    requests: { cpu: 15m, memory: 48Mi }
     limits: { cpu: 500m, memory: 128Mi }

@@ -44,6 +44,40 @@ Kafka broker and optional monitoring.
 - **Lite keeps:** Kyverno, Argo Rollouts, KEDA and metrics-server. The security
   and delivery story stays the same.
 
+## Applied recommendations (2026-12-02)
+Measured on the full profile (Linux VM, 4 vCPU / 16 GB) after about 45
+minutes of normal load (~2 orders/s) and three `make scale-demo` bursts
+(40 orders/s for 180 s each). Shown is the VPA *target* per container. The
+upper bounds were still very wide with this little data, so they were not
+used.
+
+Rules:
+- **Requests** move to the target, rounded up with a little headroom.
+- **Memory limits** stay at or above about 1.25× the target, and are raised
+  where usage was close to the limit.
+- **CPU limits** are unchanged, so bursting is still allowed.
+- **JVM heaps** are unchanged.
+
+| Workload / container | Before: request → limit | VPA target | After: request → limit | Finding |
+|---|---|---|---|---|
+| Kafka Connect `cdc-connect` | 250m/768Mi → 1/1Gi | 93m / 990Mi | 100m/1Gi → 1/**1280Mi** | **ran at ~97% of its memory limit** |
+| Strimzi cluster operator | 100m/256Mi → 1/384Mi | 23m / 334Mi | 25m/384Mi → 1/**512Mi** | near its limit |
+| Entity operator `topic-operator` | 50m/192Mi → 500m/256Mi | 23m / 214Mi | 25m/256Mi → 500m/**320Mi** | near its limit |
+| Entity operator `user-operator` | 50m/192Mi → 500m/256Mi | 11m / 194Mi | 15m/224Mi → 500m/288Mi | |
+| SeaweedFS | 50m/128Mi → 500m/512Mi | 23m / 214Mi | 25m/**256Mi** → 500m/512Mi | request below real use |
+| Kafka node (each of 3) | 200m/768Mi → 1/1Gi | 126m / 776Mi | 125m/800Mi → 1/1Gi | |
+| Postgres `orders-db` | 100m/256Mi → 1/512Mi | 78m / 137Mi | 80m/192Mi → 1/512Mi | over-requested |
+| orders-api (per pod) | 50m/96Mi → 500m/192Mi | 126m / 104Mi | **125m**/112Mi → 500m/192Mi | CPU under-requested |
+| orders-consumer (per pod) | 50m/64Mi → 500m/128Mi | 11m / 34Mi | 15m/48Mi → 500m/128Mi | over-requested |
+| orders-loadgen | 20m/48Mi → 200m/96Mi | 11m / 22Mi | 10m/32Mi → 200m/96Mi | over-requested |
+| cdc-prober | 20m/48Mi → 200m/128Mi | 11m / 47Mi | 10m/64Mi → 200m/128Mi | memory request too tight |
+
+The most valuable finding was not saving memory. It was that **Kafka Connect
+and two Strimzi operators were running close to their memory limits**, the
+kind of headroom problem that later shows up as an OOMKill under load.
+CPU requests for the small Python services were mostly too high; orders-api's
+was too low.
+
 ## Consequences
 - **+** The same repo and the same command serve both laptop sizes. The
   difference is a reviewed values file, not a fork.
