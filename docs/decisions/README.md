@@ -17,3 +17,5 @@ context, decision, consequences. A superseded record is kept and marked, not del
 | [0009](0009-supply-chain.md) | Supply chain: scan, SBOM, sign in CI; verify at admission | Accepted |
 | [0010](0010-argo-rollouts-canary.md) | Canary releases with Argo Rollouts | Accepted |
 | [0011](0011-observability-and-slo.md) | Observability: kube-prometheus-stack and a black-box freshness SLO | Accepted |
+| [0012](0012-keda-lag-autoscaling.md) | KEDA: scale the CDC consumer on Kafka consumer-group lag | Accepted |
+| [0013](0013-rightsizing-and-lite-profile.md) | Right-sizing with VPA/Goldilocks, and an 8 GB lite profile | Accepted |
