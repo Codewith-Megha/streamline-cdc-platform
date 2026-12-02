@@ -135,7 +135,9 @@ metadata:
     app.kubernetes.io/part-of: streamline-cdc-platform
 spec:
   includedNamespaces: [${NS}]
-  defaultVolumesToFsBackup: true
+  # Volume data is opt-in: gitops/platform/postgres/cluster.yaml annotates the
+  # Postgres pods with backup.velero.io/backup-volumes=pgdata.
+  defaultVolumesToFsBackup: false
   storageLocation: default
   ttl: 72h0m0s
 EOF
@@ -145,8 +147,13 @@ unfence
 wait_for "Postgres to accept connections again" 180 db_accepts
 mark unfenced; log "Postgres is back after $(secs fence_start unfenced)s of write downtime"
 backup_items="$(k -n velero get backups.velero.io "${BACKUP}" -o jsonpath='{.status.progress.itemsBackedUp}')"
-backup_bytes="$(k -n velero get podvolumebackups -l "velero.io/backup-name=${BACKUP}" -o json \
-  | jq '[.items[].status.progress.totalBytes // 0] | add // 0')"
+# Velero only *warns* when it cannot back up a volume (e.g. a hostPath PV)
+# and still reports the backup as Completed. Check the database volume.
+backup_bytes="$(k -n velero get podvolumebackups.velero.io -l "velero.io/backup-name=${BACKUP}" -o json \
+  | jq '[.items[] | select(.spec.volume == "pgdata" and .status.phase == "Completed") | .status.progress.totalBytes // 0] | add // 0')"
+[ "${backup_bytes}" -gt 0 ] \
+  || die "backup ${BACKUP} does not contain the Postgres data volume (pgdata); see: kubectl -n velero get podvolumebackups"
+log "Backup holds ${backup_items} objects and ${backup_bytes} bytes of Postgres data"
 
 # --- 3. disaster --------------------------------------------------------------
 log "Writing for another ${DISASTER_AFTER}s (lost in the drill: the RPO)"
@@ -154,7 +161,16 @@ sleep "${DISASTER_AFTER}"
 read -r dis_count dis_max < <(sql 'SELECT count(*), coalesce(max(id), 0) FROM orders' | tr '|' ' ')
 mark disaster; log "DISASTER: deleting namespace ${NS} (${dis_count} orders, max id ${dis_max})"
 k delete namespace "${NS}" --wait=false >/dev/null
-wait_for "namespace ${NS} to be deleted" "${TIMEOUT}" ns_gone
+deadline=$(( $(date +%s) + TIMEOUT )); next_report=$(( $(date +%s) + 30 ))
+until ns_gone; do
+  [ "$(date +%s)" -lt "${deadline}" ] || die "timed out waiting for namespace ${NS} to be deleted"
+  if [ "$(date +%s)" -ge "${next_report}" ]; then # what is the deletion waiting for?
+    log "  still deleting: $(k -n "${NS}" get pods,clusters.postgresql.cnpg.io,rollouts,scaledobjects,pvc \
+      --no-headers -o custom-columns=KIND:.kind,NAME:.metadata.name 2>/dev/null | awk '{ printf "%s/%s ", $1, $2 }')"
+    next_report=$(( $(date +%s) + 30 ))
+  fi
+  sleep 2
+done
 mark deleted; log "Namespace ${NS} is gone after $(secs disaster deleted)s"
 api_ready && die "orders-api still answers after the namespace was deleted?"
 
@@ -170,6 +186,9 @@ metadata:
     app.kubernetes.io/part-of: streamline-cdc-platform
 spec:
   backupName: ${BACKUP}
+  # KEDA recreates its HPA from the ScaledObject; a restored copy would make
+  # KEDA's webhook reject the ScaledObject (found by the second drill run).
+  excludedResources: [horizontalpodautoscalers.autoscaling]
   # Velero adds an init container to the restored Postgres pod that copies
   # the volume data back before Postgres starts.
   restorePVs: true

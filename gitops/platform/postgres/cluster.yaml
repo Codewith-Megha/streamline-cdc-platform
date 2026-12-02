@@ -41,6 +41,18 @@ spec:
     size: 2Gi
     storageClass: standard
 
+  # Added to the pods and PVCs CloudNativePG creates (Phase 6, DR with Velero):
+  inheritedMetadata:
+    annotations:
+      # kind's local-path provisioner makes hostPath volumes by default, which
+      # Velero's file-system backup silently skips (only a warning; the backup
+      # still "Completes"). The first DR drill caught this. A "local" volume
+      # works the same on the node and can be backed up.
+      volumeType: local
+      # Opt the data volume into Velero's file-system backup, and only that
+      # one (not the shm/scratch emptyDirs).
+      backup.velero.io/backup-volumes: pgdata
+
   # Extra exporter metrics on top of CloudNativePG's defaults (scraped by the
   # orders-db PodMonitor in observability/).
   monitoring:
