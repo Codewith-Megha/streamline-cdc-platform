@@ -88,7 +88,7 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-**Memory:** the full profile uses about **9.6 GiB** and needs a **16 GB
+**Memory:** the full profile uses about **9.3 GiB** and needs a **16 GB
 laptop** with **12 GB** given to Docker/WSL. On an **8 GB laptop**, use the
 **lite profile** (`PROFILE=lite make up`): one Kafka broker, two kind nodes,
 and no monitoring or right-sizing tools. It ran within a **6 GiB** memory cap
@@ -423,7 +423,8 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 |---|---|
 | `make up` from scratch → all 18 apps Synced/Healthy (Phase 5, full, images pre-cached, 2026-12-02) | 523 s |
 | `PROFILE=lite make up` from scratch → all 12 apps Synced/Healthy (2 kind nodes) | 337 s |
-| Memory, full profile (3 nodes, under load) | ~9.6 GiB (`docker stats`) |
+| Memory, full profile (3 nodes, under load) | ~9.3 GiB (`docker stats`); pods' working set ~7.5 GiB |
+| Freshness SLI over 30 min including a 40 orders/s burst (full) | 100% within 60 s; p50 7.8 s, **p99 56.6 s**: the burst brings the tail close to the threshold |
 | Memory, lite profile (2 nodes, under load) | ~6.3 GiB by `docker stats` (includes reclaimable page cache); pods' working set 4.4 GiB |
 | Lite profile capped at 6 GiB (nodes limited to 2.5 + 3.5 GiB) for ~11 min: `make demo` ×3, `make scale-demo` ×2 | passed: no OOM kills, evictions or restarts; usage ~5.1–5.2 GiB |
 | KEDA burst, full profile (`make scale-demo`, 40 orders/s for 180 s, ~7,120 orders) | scale-out 1 → 3 after 16–32 s (4 runs); back to 1 after 285–292 s |
