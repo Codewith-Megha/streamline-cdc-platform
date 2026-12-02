@@ -89,6 +89,12 @@ apps:
         enabled: false
       cleanupController:
         enabled: false
+    lite:
+      values:
+        # Policy reports (audit of existing resources) are a nice-to-have;
+        # admission enforcement works without them.
+        reportsController:
+          enabled: false
 
   - name: monitoring
     namespace: monitoring

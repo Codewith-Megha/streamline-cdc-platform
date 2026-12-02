@@ -267,10 +267,11 @@ PROFILE=lite make up
 
 | | full | lite |
 |---|---|---|
+| kind nodes | 1 control plane + 2 workers | 1 control plane + 1 worker |
 | Kafka | 3 KRaft nodes, RF 3, `min.insync.replicas` 2 | 1 node, RF 1 (no failover) |
 | Monitoring, SLO prober, dashboards, alerts | yes | no |
 | VPA / Goldilocks | yes | no |
-| Kyverno, Argo Rollouts, KEDA, metrics-server | yes | yes |
+| Kyverno (admission), Argo Rollouts, KEDA, metrics-server | yes | yes |
 | Docker/WSL memory to give | 12 GB | LITEWSL |
 
 Switching profiles needs `make down` first, because Kafka can't lower a topic's

@@ -41,8 +41,13 @@ Kafka broker and optional monitoring.
   - Kafka Connect's internal topics use RF 1.
   - orders-api runs 1 replica, with its PodMonitor and Prometheus canary
     analysis switched off (the readiness smoke test stays).
-- **Lite keeps:** Kyverno, Argo Rollouts, KEDA and metrics-server. The security
-  and delivery story stays the same.
+- **Lite changes the cluster:** kind runs **1 control plane + 1 worker**
+  instead of 2 workers. Each node costs about 0.6 GiB of overhead (kubelet,
+  containerd, the node container). The full profile keeps the 3 nodes from
+  the brief. `make up` refuses to change the node count of an existing
+  cluster.
+- **Lite keeps:** Kyverno (without its reports controller), Argo Rollouts,
+  KEDA and metrics-server. The security and delivery story stays the same.
 
 ## Applied recommendations (2026-12-02)
 Measured on the full profile (Linux VM, 4 vCPU / 16 GB) after about 45
@@ -63,7 +68,7 @@ Rules:
 | Kafka Connect `cdc-connect` | 250m/768Mi → 1/1Gi | 93m / 990Mi | 100m/1Gi → 1/**1280Mi** | **ran at ~97% of its memory limit** |
 | Strimzi cluster operator | 100m/256Mi → 1/384Mi | 23m / 334Mi | 25m/384Mi → 1/**512Mi** | near its limit |
 | Entity operator `topic-operator` | 50m/192Mi → 500m/256Mi | 23m / 214Mi | 25m/256Mi → 500m/**320Mi** | near its limit |
-| Entity operator `user-operator` | 50m/192Mi → 500m/256Mi | 11m / 194Mi | 15m/224Mi → 500m/288Mi | |
+| Entity operator `user-operator` | 50m/192Mi → 500m/256Mi | 11m / 194Mi | **removed** | idle: there are no KafkaUser resources |
 | SeaweedFS | 50m/128Mi → 500m/512Mi | 23m / 214Mi | 25m/**256Mi** → 500m/512Mi | request below real use |
 | Kafka node (each of 3) | 200m/768Mi → 1/1Gi | 126m / 776Mi | 125m/800Mi → 1/1Gi | |
 | Postgres `orders-db` | 100m/256Mi → 1/512Mi | 78m / 137Mi | 80m/192Mi → 1/512Mi | over-requested |
