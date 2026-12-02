@@ -83,6 +83,17 @@ kind of headroom problem that later shows up as an OOMKill under load.
 CPU requests for the small Python services were mostly too high; orders-api's
 was too low.
 
+## Lite profile: measured
+- `PROFILE=lite make up` from scratch: 12 apps Synced/Healthy in 337 s, on 2 kind nodes.
+- `docker stats` shows about 6.3 GiB, but that includes reclaimable page cache.
+  The pods' working set is 4.4 GiB.
+- With the two node containers **capped at 6 GiB** (2.5 + 3.5 GiB) for about 11
+  minutes, the lite profile passed three `make demo` runs and two
+  `make scale-demo` bursts (KEDA 1 → 3 → 1). Usage settled around 5.1–5.2
+  GiB, with no OOM kills, evictions or restarts.
+- That supports **`memory=6GB` for WSL on an 8 GB laptop**. It is not yet
+  verified on real 8 GB hardware: TODO(measure).
+
 ## Consequences
 - **+** The same repo and the same command serve both laptop sizes. The
   difference is a reviewed values file, not a fork.
