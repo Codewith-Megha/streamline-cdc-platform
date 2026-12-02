@@ -40,3 +40,14 @@ metadata:
     # which "baseline" forbids. Only the monitoring stack runs here.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chaos-mesh # Chaos Mesh controller and per-node chaos daemon (Phase 6)
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+    # chaos-daemon is privileged and enters other pods' network/PID
+    # namespaces to inject faults; nothing else runs here.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: baseline

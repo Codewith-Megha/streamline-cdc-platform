@@ -319,6 +319,140 @@ apps:
           requests: { cpu: 25m, memory: 64Mi }
           limits: { cpu: 250m, memory: 192Mi }
 
+  # Reliability (Phase 6): Chaos Mesh injects the faults in chaos/, Velero
+  # backs up and restores namespaces (scripts/dr-test.sh). Both only in full.
+  - name: chaos-mesh
+    namespace: chaos-mesh
+    syncWave: "1"
+    profiles: [full] # not in the 8 GB lite profile
+    # Without cert-manager the chart generates a new CA, webhook and mTLS
+    # certificates (and a random "rollme" pod annotation to reload them) on
+    # every render. Keep what the first sync created; otherwise self-heal
+    # would rotate the certificates and restart the pods on every refresh.
+    ignoreDifferences:
+      - kind: Secret
+        jsonPointers: [/data]
+      - group: admissionregistration.k8s.io
+        kind: MutatingWebhookConfiguration
+        jqPathExpressions: ['.webhooks[].clientConfig.caBundle']
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+        jqPathExpressions: ['.webhooks[].clientConfig.caBundle']
+      - group: apps
+        kind: Deployment
+        jsonPointers: [/spec/template/metadata/annotations/rollme]
+      - group: apps
+        kind: DaemonSet
+        jsonPointers: [/spec/template/metadata/annotations/rollme]
+    chart:
+      repoURL: https://charts.chaos-mesh.org
+      name: chaos-mesh
+      version: 2.8.9 # Chaos Mesh v2.8.9
+    values:
+      images:
+        registry: ghcr.io # official mirror of cr.chaos-mesh.dev
+      enableProfiling: false
+      controllerManager:
+        replicaCount: 1 # default 3 (leader election); one is enough here
+        # Only for chaosd (physical machines), which we don't use; it would
+        # also add another generated CA.
+        chaosdSecurityMode: false
+        resources:
+          requests: { cpu: 25m, memory: 128Mi }
+          limits: { cpu: 500m, memory: 384Mi }
+      chaosDaemon:
+        # kind nodes run containerd, not Docker.
+        runtime: containerd
+        socketPath: /run/containerd/containerd.sock
+        resources:
+          requests: { cpu: 25m, memory: 64Mi }
+          limits: { cpu: 500m, memory: 256Mi }
+      # Experiments are YAML in git, applied by scripts/chaos-run.sh: no UI.
+      dashboard:
+        create: false
+      # Only needed for DNSChaos, which we don't use.
+      dnsServer:
+        create: false
+
+  - name: velero
+    namespace: velero # created by Terraform with the S3 credentials
+    syncWave: "1"
+    profiles: [full] # not in the 8 GB lite profile
+    chart:
+      repoURL: https://vmware-tanzu.github.io/helm-charts
+      name: velero
+      version: 12.2.5 # chart for Velero 1.18
+    values:
+      image:
+        tag: v1.18.5 # latest patch of the 1.18 line this chart targets
+      # CRDs come from the chart's crds/ directory (Argo CD applies them);
+      # the pre-install kubectl Job is not needed.
+      upgradeCRDs: false
+      initContainers:
+        # Object storage plugin (S3 API). v1.14 is the line for Velero 1.18.
+        - name: velero-plugin-for-aws
+          image: velero/velero-plugin-for-aws:v1.14.5
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - mountPath: /target
+              name: plugins
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+      credentials:
+        useSecret: true
+        existingSecret: velero-s3 # terraform/local/cluster/seaweedfs.tf
+      configuration:
+        backupStorageLocation:
+          - name: default
+            provider: aws
+            bucket: velero-backups
+            default: true
+            config:
+              region: us-east-1 # required by the SDK; SeaweedFS ignores it
+              s3ForcePathStyle: "true"
+              s3Url: http://seaweedfs-s3.storage.svc.cluster.local:8333
+        # No volume snapshot provider on kind: volume data is copied file by
+        # file by the node agent (Kopia), see deployNodeAgent.
+        volumeSnapshotLocation: []
+        uploaderType: kopia
+        defaultVolumesToFsBackup: false # opted in per backup by dr-test.sh
+        # Kopia repository maintenance runs as Jobs; Kyverno requires limits.
+        repositoryMaintenanceJob:
+          repositoryConfigData:
+            global:
+              keepLatestMaintenanceJobs: 3
+              podResources:
+                cpuRequest: 50m
+                cpuLimit: 500m
+                memoryRequest: 64Mi
+                memoryLimit: 512Mi
+      configMaps:
+        # The init container Velero injects into restored pods to copy volume
+        # data back before the app starts: pinned image and explicit limits.
+        fs-restore-action-config:
+          labels:
+            velero.io/plugin-config: ""
+            velero.io/pod-volume-restore: RestoreItemAction
+          data:
+            image: velero/velero:v1.18.5
+            cpuRequest: 50m
+            memRequest: 64Mi
+            cpuLimit: 500m
+            memLimit: 256Mi
+      snapshotsEnabled: false
+      deployNodeAgent: true
+      resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { cpu: "1", memory: 512Mi }
+      nodeAgent:
+        resources:
+          requests: { cpu: 25m, memory: 64Mi }
+          limits: { cpu: "1", memory: 512Mi }
+      kubectl:
+        image:
+          tag: v1.37.0 # only used by optional hook Jobs; pinned anyway
+
   # --- wave 2: policies and stateful data services ------------------------
   - name: policies
     namespace: kyverno

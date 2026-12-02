@@ -1,0 +1,29 @@
+# Add 200 ms (+/- 50 ms) of latency to every packet the Postgres primary
+# sends, for 3 minutes: orders-api queries and the logical replication
+# stream that Debezium reads are both slowed down.
+# Hypothesis: orders-api stays available (slower, no 5xx burst), Debezium
+# keeps up with the write rate, and CDC freshness stays within the 60 s SLO.
+# Needs the sch_netem kernel module on the Docker host (Chaos Mesh uses tc
+# netem); scripts/chaos-run.sh stops with a clear error if it is missing.
+# Run: make chaos EXPERIMENT=postgres-network-delay
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: postgres-network-delay
+  namespace: orders
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces: [orders]
+    labelSelectors:
+      cnpg.io/cluster: orders-db
+      cnpg.io/instanceRole: primary
+  direction: to # traffic leaving the selected pods (Postgres replies)
+  delay:
+    latency: 200ms
+    jitter: 50ms
+    correlation: "25"
+  duration: 3m

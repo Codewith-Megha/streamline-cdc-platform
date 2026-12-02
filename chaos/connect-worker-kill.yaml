@@ -1,0 +1,23 @@
+# Kill the Kafka Connect worker that runs both connectors (Debezium source and
+# S3 sink).
+# Hypothesis: Strimzi recreates the pod, the connectors resume from their
+# committed offsets, and no change is lost. Connect runs a single worker, so
+# CDC stops until the new worker is up: the open question is for how long,
+# and whether the freshness SLO and its alerts notice.
+# Run: make chaos EXPERIMENT=connect-worker-kill
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: connect-worker-kill
+  namespace: streaming
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+spec:
+  action: pod-kill
+  mode: one
+  gracePeriod: 0
+  selector:
+    namespaces: [streaming]
+    labelSelectors:
+      strimzi.io/cluster: cdc
+      strimzi.io/kind: KafkaConnect
