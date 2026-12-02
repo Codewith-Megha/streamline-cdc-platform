@@ -19,8 +19,10 @@ spec:
     size: 5Gi
     class: standard
     deleteClaim: true # local lab: drop data with the cluster
+  # VPA target 126m / 776Mi per node (ADR 0013); limit leaves ~25% headroom
+  # over the target for off-heap buffers.
   resources:
-    requests: { cpu: 200m, memory: 768Mi }
+    requests: { cpu: 125m, memory: 800Mi }
     limits: { cpu: "1", memory: 1Gi }
   jvmOptions:
     # Fixed heap well under the container limit, leaving room for page cache
@@ -59,12 +61,12 @@ spec:
         configMapKeyRef:
           name: kafka-metrics
           key: kafka-metrics-config.yml
+  # Only the Topic Operator: topics are KafkaTopic resources. There are no
+  # KafkaUser resources, so the User Operator (an idle JVM, ~180 Mi measured)
+  # is not deployed.
   entityOperator:
     topicOperator:
+      # VPA target 23m / 214Mi: was close to its 256Mi limit.
       resources:
-        requests: { cpu: 50m, memory: 192Mi }
-        limits: { cpu: 500m, memory: 256Mi }
-    userOperator:
-      resources:
-        requests: { cpu: 50m, memory: 192Mi }
-        limits: { cpu: 500m, memory: 256Mi }
+        requests: { cpu: 25m, memory: 256Mi }
+        limits: { cpu: 500m, memory: 320Mi }

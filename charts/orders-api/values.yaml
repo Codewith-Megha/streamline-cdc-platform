@@ -45,8 +45,9 @@ service:
     enabled: true
     port: 30081
 
+# Right-sized from VPA recommendations (VPA target 126m / 104Mi; see ADR 0013).
 resources:
-  requests: { cpu: 50m, memory: 96Mi }
+  requests: { cpu: 125m, memory: 112Mi }
   limits: { cpu: 500m, memory: 192Mi }
 
 # Prometheus scraping (needs the monitoring.coreos.com CRDs).
@@ -74,6 +75,29 @@ securityContext:
 loadgen:
   enabled: true
   ordersPerSecond: "2"
-  resources:
-    requests: { cpu: 20m, memory: 48Mi }
+  resources: # VPA target 11m / 22Mi
+    requests: { cpu: 10m, memory: 32Mi }
     limits: { cpu: 200m, memory: 96Mi }
+
+# orders-consumer: processes CDC events from Kafka, scaled by KEDA on the
+# consumer group's lag (Phase 5). Replicas are owned by KEDA's HPA, so the
+# Deployment sets none.
+consumer:
+  enabled: true
+  bootstrapServers: cdc-kafka-bootstrap.streaming.svc.cluster.local:9092
+  topic: cdc.public.orders
+  groupId: orders-consumer
+  # Simulated cost per event: ~20 events/s per replica at 50 ms.
+  processingMs: "50"
+  autoscaling:
+    minReplicas: 1
+    # More consumers than partitions would sit idle; the topic has 3.
+    maxReplicas: 3
+    # Target lag per replica: KEDA asks for ceil(total lag / lagThreshold).
+    lagThreshold: "100"
+    pollingInterval: 10
+    cooldownPeriod: 60
+    scaleDownStabilizationSeconds: 60
+  resources: # VPA target 11m / 34Mi per replica (bursts included)
+    requests: { cpu: 15m, memory: 48Mi }
+    limits: { cpu: 500m, memory: 128Mi }

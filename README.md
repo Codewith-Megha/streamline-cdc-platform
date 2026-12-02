@@ -20,8 +20,8 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 | 2. Data path | CloudNativePG, orders-api + load generator, Strimzi Kafka, Debezium, S3 sink | ✅ done |
 | 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ✅ done |
 | 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ✅ done |
-| 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ⏳ next |
-| 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | planned |
+| 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ✅ done |
+| 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | ⏳ next |
 | 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | planned |
 
 ## Architecture
@@ -34,6 +34,8 @@ flowchart LR
   dbz --> k[("Kafka 4.3 KRaft<br/>Strimzi, 3 nodes")]
   k --> sink["S3 sink<br/>Kafka Connect"]
   sink --> s3[("SeaweedFS<br/>s3://cdc-events")]
+  k --> cons["orders-consumer<br/>1–3 replicas"]
+  keda{"KEDA<br/>consumer-group lag"} -. "scales" .-> cons
 
   subgraph delivery["Supply chain and delivery"]
     direction LR
@@ -69,6 +71,8 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | Kyverno | 1.20.0 (chart 3.10.0) | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 | Argo Rollouts | 1.10.2 (chart 2.43.12) | [ADR 0010](docs/decisions/0010-argo-rollouts-canary.md) |
 | kube-prometheus-stack (Prometheus / Grafana) | 94.3.0 (3.16.0 / 13.3.2) | [ADR 0011](docs/decisions/0011-observability-and-slo.md) |
+| KEDA | 2.21.1 | [ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md) |
+| metrics-server / VPA (recommender) / Goldilocks | 0.9.0 / 1.8.1 / 4.16 | [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md) |
 | Trivy / Checkov / gitleaks / Syft / cosign | 0.76.2 / 3.4.12 / 8.30.1 / via sbom-action 0.24.4 / 3.1.6 | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 
 ## Quickstart
@@ -84,9 +88,12 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
 | helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
 
-**Memory:** the full platform uses about **9.5 GiB** (see [Results](#results)).
-Give Docker **at least 12 GB** (a 16 GB laptop works). An 8 GB lite profile,
-with monitoring optional, comes in Phase 5.
+**Memory:** the full profile uses about **9.3 GiB** and needs a **16 GB
+laptop** with **12 GB** given to Docker/WSL. On an **8 GB laptop**, use the
+**lite profile** (`PROFILE=lite make up`): one Kafka broker, two kind nodes,
+and no monitoring or right-sizing tools. It ran within a **6 GiB** memory cap
+in testing. See [Results](#results) and
+[Lite profile](#lite-profile-8-gb-laptops).
 
 **Windows:** run everything inside **WSL2 (Ubuntu)** with Docker Desktop's WSL
 integration turned on. Clone the repo into the Linux home folder (`~`), not
@@ -94,6 +101,7 @@ integration turned on. Clone the repo into the Linux home folder (`~`), not
 
 ```ini
 [wsl2]
+# 16 GB laptop, full profile. On an 8 GB laptop use memory=6GB and PROFILE=lite.
 memory=12GB
 ```
 
@@ -112,8 +120,8 @@ Push your branch before running `make up`.
 make up
 ```
 
-`make up` creates everything and blocks until all 14 Argo CD apps are Synced
-and Healthy. Our two images are not built locally: the cluster pulls the
+`make up` creates everything and blocks until all Argo CD apps (18 in the full
+profile) are Synced and Healthy. Our two images are not built locally: the cluster pulls the
 versions that CI built, scanned and signed, pinned by digest in `gitops/`, and
 Kyverno checks their signatures before they run. The first run downloads about
 2.5 GB of images. It is idempotent: run it again to converge.
@@ -222,6 +230,55 @@ cosign verify ghcr.io/codewith-megha/streamline-orders-api:sha-a3e4f02 \
 Optional: push a tag `vX.Y.Z`, and **release** verifies the signature for that
 commit and re-tags the same digest as `X.Y.Z` (build once, promote).
 
+### Watch it autoscale (KEDA)
+
+```bash
+make scale-demo
+```
+
+The demo adds a burst of 40 orders/s for 3 minutes on top of the normal load.
+It prints the consumer group's lag and the number of `orders-consumer` replicas
+while KEDA scales out (up to 3, one per partition), the backlog drains, and the
+consumer scales back to 1. See [ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md).
+
+### Right-size it (VPA + Goldilocks)
+
+```bash
+make rightsizing
+```
+
+This prints VPA recommendations next to each container's current requests.
+
+```bash
+make goldilocks
+```
+
+This opens the Goldilocks dashboard on http://127.0.0.1:8085. VPA only
+*recommends*; the recommendations were applied to the manifests as a reviewed
+change. See [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md).
+
+### Lite profile (8 GB laptops)
+
+```bash
+make down
+```
+
+```bash
+PROFILE=lite make up
+```
+
+| | full | lite |
+|---|---|---|
+| kind nodes | 1 control plane + 2 workers | 1 control plane + 1 worker |
+| Kafka | 3 KRaft nodes, RF 3, `min.insync.replicas` 2 | 1 node, RF 1 (no failover) |
+| Monitoring, SLO prober, dashboards, alerts | yes | no |
+| VPA / Goldilocks | yes | no |
+| Kyverno (admission), Argo Rollouts, KEDA, metrics-server | yes | yes |
+| Docker/WSL memory to give | 12 GB | 6 GB (close other apps) |
+
+Switching profiles needs `make down` first, because Kafka can't lower a topic's
+replication factor in place.
+
 ### Tear down
 
 ```bash
@@ -233,8 +290,10 @@ make down
 | Target | What it does |
 |---|---|
 | `prereqs` | Check tools, Docker and memory |
-| `up` | Cluster + S3 + images + Argo CD, then wait until all apps are Synced/Healthy |
+| `up` | Cluster + S3 + Argo CD, then wait until all apps are Synced/Healthy (`PROFILE=lite` for 8 GB) |
 | `demo` | Insert an order and time how long it takes to land in S3 |
+| `scale-demo` | Burst load and watch KEDA scale `orders-consumer` on Kafka lag |
+| `rightsizing` / `goldilocks` | VPA recommendations in the terminal / the Goldilocks dashboard |
 | `slo` | Freshness SLI, p50/p95/p99 probe latency and error budget, from Prometheus (`WINDOW=1h`) |
 | `grafana-password` | Print the Grafana admin password |
 | `alerts-discord` / `alerts-slack` | Send alerts to a chat webhook (URL stored as a Secret, not in git) |
@@ -257,16 +316,16 @@ make down
 │   └── bootstrap/              # stack 2: Argo CD + root app (state in S3)
 ├── gitops/
 │   ├── bootstrap/              # app-of-apps Helm chart: one Application per entry, sync waves
-│   ├── platform/               # namespaces, postgres (CNPG), kafka (Kafka, topics), policies (Kyverno)
-│   └── workloads/              # kafka-connect (+ connectors, RBAC, JMX metrics), cdc-prober
-├── charts/orders-api/          # hand-written Helm chart: Rollout canary, analysis, services, loadgen
+│   ├── platform/               # namespaces, postgres (CNPG), kafka (base + lite overlay), policies (Kyverno), rightsizing (VPAs)
+│   └── workloads/              # kafka-connect (base + lite: connectors, RBAC, JMX metrics), cdc-prober
+├── charts/orders-api/          # hand-written Helm chart: Rollout canary, analysis, services, loadgen, KEDA-scaled consumer
 ├── apps/orders-api/            # Python service, load generator, tests, Dockerfile
 ├── images/kafka-connect/       # Connect image: Strimzi + Debezium + Aiven S3 sink
 ├── observability/              # PodMonitors, SLO + alert rules (with promtool tests), dashboards, receivers
-├── scripts/                    # bootstrap, teardown, demo, measure-lag (make slo), checks
+├── scripts/                    # bootstrap, teardown, demo, scale-demo, measure-lag (make slo), rightsizing, checks
 └── docs/
     ├── architecture.md
-    ├── decisions/              # ADRs 0001–0011
+    ├── decisions/              # ADRs 0001–0013
     ├── runbooks/               # one per alert, linked from each alert's runbook_url
     └── postmortems/            # from real chaos runs (Phase 6)
 ```
@@ -291,6 +350,10 @@ make down
 - **Measure what users feel.** The SLO's indicator is a black-box probe through
   the whole pipeline, and the alert rules are unit-tested with promtool
   ([ADR 0011](docs/decisions/0011-observability-and-slo.md)).
+- **Scale on the cause, size from evidence.** The consumer scales on Kafka lag
+  (KEDA), not CPU. Requests and limits come from VPA measurements, applied as
+  reviewed changes ([ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md),
+  [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md)).
 - **Idempotent scripts** with `set -euo pipefail`.
 
 ## Troubleshooting
@@ -358,6 +421,15 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 
 | Metric | Value |
 |---|---|
+| `make up` from scratch → all 18 apps Synced/Healthy (Phase 5, full, images pre-cached, 2026-12-02) | 523 s |
+| `PROFILE=lite make up` from scratch → all 12 apps Synced/Healthy (2 kind nodes) | 337 s |
+| Memory, full profile (3 nodes, under load) | ~9.3 GiB (`docker stats`); pods' working set ~7.5 GiB |
+| Freshness SLI over 30 min including a 40 orders/s burst (full) | 100% within 60 s; p50 7.8 s, **p99 56.6 s**: the burst brings the tail close to the threshold |
+| Memory, lite profile (2 nodes, under load) | ~6.3 GiB by `docker stats` (includes reclaimable page cache); pods' working set 4.4 GiB |
+| Lite profile capped at 6 GiB (nodes limited to 2.5 + 3.5 GiB) for ~11 min: `make demo` ×3, `make scale-demo` ×2 | passed: no OOM kills, evictions or restarts; usage ~5.1–5.2 GiB |
+| KEDA burst, full profile (`make scale-demo`, 40 orders/s for 180 s, ~7,120 orders) | scale-out 1 → 3 after 16–32 s (4 runs); back to 1 after 285–292 s |
+| KEDA burst, lite profile | scale-out after 10–21 s; back to 1 after 282 s |
+| VPA findings applied | Kafka Connect ran at ~97% of its memory limit (raised); 2 operators near limits; small apps over-requested ([ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md)) |
 | `make up` from scratch → all 14 apps Synced/Healthy (Phase 4, images pre-cached, 2026-12-01) | 470 s |
 | Memory of the 3 kind nodes, full Phase 4 with load running | ~9.5 GiB (`docker stats`); pods' working set ~7.4 GiB, of which monitoring ~0.9 GiB and the API server ~1.6 GiB |
 | Freshness SLI, healthy (`make slo`, 45 min, 151 probes) | 100% within 60 s; p50 7.2 s, p95 14.9 s, p99 48.7 s |
@@ -377,4 +449,5 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | End-to-end latency, API insert → object in S3 (`make demo`, 1 run, Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | 6.55 s |
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
+| Lite profile on a real 8 GB laptop | TODO(measure) |
 | DR restore RTO | TODO(measure) (Phase 6) |

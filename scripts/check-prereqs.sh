@@ -71,8 +71,10 @@ case "$(uname -s)" in
     ;;
   *) avail_gib=0; echo "  unknown OS; check memory manually" ;;
 esac
-if [ "${avail_gib}" -lt 8 ]; then
-  warn "less than 8 GiB available: use the lite profile once it exists (Phase 5)."
+if [ "${avail_gib}" -lt 7 ]; then
+  warn "less than 7 GiB available: use the lite profile (PROFILE=lite make up), which ran within 6 GiB."
+elif [ "${avail_gib}" -lt 11 ] && [ "${PROFILE:-full}" = full ]; then
+  warn "the full profile needs ~10 GiB; with less, use PROFILE=lite make up."
 fi
 
 if [ "${missing}" -ne 0 ]; then

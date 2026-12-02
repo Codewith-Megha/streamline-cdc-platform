@@ -4,6 +4,8 @@ producing a steady stream of INSERT and UPDATE events for CDC.
 Configuration (environment):
   ORDERS_API_URL     base URL of orders-api (default http://orders-api:8080)
   ORDERS_PER_SECOND  target rate of new orders (default 2)
+  DURATION_SECONDS   stop after this long (default: run forever); used by the
+                     burst job of `make scale-demo`
 """
 
 import json
@@ -27,11 +29,14 @@ def _call(method: str, url: str, body: dict | None = None) -> dict:
         return json.load(resp)
 
 
-def run(base_url: str, rate: float, iterations: int | None = None) -> None:
+def run(base_url: str, rate: float, iterations: int | None = None,
+        duration: float | None = None) -> int:
+    """Create orders at `rate`/s until `iterations` or `duration` is reached."""
     interval = 1.0 / rate if rate > 0 else 1.0
     recent: list[dict] = []
     done = 0
-    while iterations is None or done < iterations:
+    deadline = time.monotonic() + duration if duration else None
+    while (iterations is None or done < iterations) and (deadline is None or time.monotonic() < deadline):
         started = time.monotonic()
         try:
             order = _call("POST", f"{base_url}/orders", {
@@ -51,14 +56,19 @@ def run(base_url: str, rate: float, iterations: int | None = None) -> None:
             log.warning("request failed: %s", exc)
         done += 1
         time.sleep(max(0.0, interval - (time.monotonic() - started)))
+    return done
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     base_url = os.environ.get("ORDERS_API_URL", "http://orders-api:8080").rstrip("/")
     rate = float(os.environ.get("ORDERS_PER_SECOND", "2"))
-    log.info("generating %.1f orders/s against %s", rate, base_url)
-    run(base_url, rate)
+    duration = float(os.environ["DURATION_SECONDS"]) if os.environ.get("DURATION_SECONDS") else None
+    log.info("generating %.1f orders/s against %s%s", rate, base_url,
+             f" for {duration:.0f}s" if duration else "")
+    sent = run(base_url, rate, duration=duration)
+    if duration:
+        log.info("done: %d orders in %.0fs", sent, duration)
 
 
 if __name__ == "__main__":

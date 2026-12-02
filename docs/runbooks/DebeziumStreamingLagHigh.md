@@ -18,6 +18,6 @@ commit time in Postgres (`MilliSecondsBehindSource`).
 
 ## Mitigate
 Transient spikes need nothing. If it is sustained, give Kafka Connect more CPU or
-memory (`gitops/workloads/kafka-connect/connect.yaml`) and watch
+memory (`gitops/workloads/kafka-connect/base/connect.yaml`) and watch
 [PostgresReplicationSlotWALHigh](PostgresReplicationSlotWALHigh.md): the WAL
 grows while Debezium is behind.

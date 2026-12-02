@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: prober
-          image: ghcr.io/codewith-megha/streamline-orders-api:sha-3ce08eb@sha256:d59a45b24f1249ef402dcebf1f3a3f856ae226ca3ba8164a9736c2c6595450c1
+          image: ghcr.io/codewith-megha/streamline-orders-api:sha-a4a38af@sha256:a5388703235e2598a1bffd230bedced4965e3f10f70b5c91e81513d3195219c2
           imagePullPolicy: IfNotPresent
           command: ["python", "-m", "orders_api.prober"]
           env:
@@ -63,8 +63,8 @@ spec:
             - name: s3-credentials
               mountPath: /etc/cdc-prober/s3
               readOnly: true
-          resources:
-            requests: { cpu: 20m, memory: 48Mi }
+          resources: # VPA target 11m / 47Mi (ADR 0013)
+            requests: { cpu: 10m, memory: 64Mi }
             limits: { cpu: 200m, memory: 128Mi }
           securityContext:
             allowPrivilegeEscalation: false

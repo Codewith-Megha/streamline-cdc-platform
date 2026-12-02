@@ -35,7 +35,7 @@ admitting only signed images. Everything must be free for a public repo.
 **Images are identified by digest, and built once.**
 - CI publishes immutable `sha-<commit>` tags.
 - GitOps pins `tag@digest` (`gitops/bootstrap/values.yaml`,
-  `gitops/workloads/kafka-connect/connect.yaml`).
+  `gitops/workloads/kafka-connect/base/connect.yaml`).
 - Promoting a build means a reviewed git change to those values.
 - Releases re-tag an existing digest; nothing is rebuilt.
 

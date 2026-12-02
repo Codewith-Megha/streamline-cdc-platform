@@ -1,0 +1,44 @@
+# Recommendation-only VPAs (updateMode "Off": nothing is resized automatically)
+# for workloads Goldilocks does not cover. Goldilocks creates VPAs for
+# Deployments, StatefulSets, DaemonSets and Argo Rollouts in labelled
+# namespaces; these three are managed by operators (Strimzi, CloudNativePG),
+# whose custom resources expose the /scale subresource that VPA uses to find pods.
+# Read the advice with: make rightsizing
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: orders-db
+  namespace: orders
+spec:
+  targetRef:
+    apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: orders-db
+  updatePolicy:
+    updateMode: "Off"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: kafka-dual
+  namespace: streaming
+spec:
+  targetRef:
+    apiVersion: kafka.strimzi.io/v1
+    kind: KafkaNodePool
+    name: dual
+  updatePolicy:
+    updateMode: "Off"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: kafka-connect
+  namespace: streaming
+spec:
+  targetRef:
+    apiVersion: kafka.strimzi.io/v1
+    kind: KafkaConnect
+    name: cdc
+  updatePolicy:
+    updateMode: "Off"
