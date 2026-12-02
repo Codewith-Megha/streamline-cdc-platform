@@ -12,6 +12,19 @@ GITOPS_REVISION="${GITOPS_REVISION:-$(git -C "${REPO_ROOT}" rev-parse --abbrev-r
 # full (default) or lite (8 GB laptops); see README "Lite profile".
 PROFILE="${PROFILE:-full}"
 case "${PROFILE}" in full|lite) ;; *) die "PROFILE must be full or lite (got '${PROFILE}')" ;; esac
+
+# The lite profile runs kind with one worker instead of two (each node costs
+# ~0.6 GiB of overhead). An explicit TF_VAR_worker_count still wins.
+if [ "${PROFILE}" = lite ]; then
+  export TF_VAR_worker_count="${TF_VAR_worker_count:-1}"
+fi
+want_nodes=$(( ${TF_VAR_worker_count:-2} + 1 ))
+if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  have_nodes="$(kind get nodes --name "${CLUSTER_NAME}" | wc -l)"
+  if [ "${have_nodes}" -ne "${want_nodes}" ]; then
+    die "cluster ${CLUSTER_NAME} has ${have_nodes} nodes but profile ${PROFILE} needs ${want_nodes}: run 'make down' first"
+  fi
+fi
 if [ "${GITOPS_REVISION}" = "HEAD" ]; then
   die "detached HEAD: set GITOPS_REVISION to a branch, tag or commit that exists on the remote."
 fi

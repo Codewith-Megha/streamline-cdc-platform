@@ -61,14 +61,12 @@ spec:
         configMapKeyRef:
           name: kafka-metrics
           key: kafka-metrics-config.yml
+  # Only the Topic Operator: topics are KafkaTopic resources. There are no
+  # KafkaUser resources, so the User Operator (an idle JVM, ~180 Mi measured)
+  # is not deployed.
   entityOperator:
     topicOperator:
       # VPA target 23m / 214Mi: was close to its 256Mi limit.
       resources:
         requests: { cpu: 25m, memory: 256Mi }
         limits: { cpu: 500m, memory: 320Mi }
-    userOperator:
-      # VPA target 11m / 194Mi.
-      resources:
-        requests: { cpu: 15m, memory: 224Mi }
-        limits: { cpu: 500m, memory: 288Mi }
