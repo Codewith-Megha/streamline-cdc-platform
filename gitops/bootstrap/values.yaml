@@ -287,6 +287,8 @@ apps:
       name: goldilocks
       version: 11.3.2 # Goldilocks v4.16
     values:
+      image:
+        pullPolicy: IfNotPresent # chart default Always; the tag is pinned by the chart version
       vpa:
         enabled: false # installed by the "vpa" app
       controller:
