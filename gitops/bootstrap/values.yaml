@@ -242,6 +242,12 @@ apps:
           enabled: true
           podMonitor:
             enabled: true
+    lite:
+      values:
+        prometheus:
+          operator:
+            podMonitor:
+              enabled: false # no Prometheus Operator CRDs in lite
 
   # Resource metrics API (kubectl top, VPA). kind's kubelets use self-signed
   # serving certificates, hence --kubelet-insecure-tls (local cluster only).
