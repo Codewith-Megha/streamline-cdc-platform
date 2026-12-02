@@ -28,6 +28,16 @@ variable "gitops_revision" {
   default     = "main"
 }
 
+variable "profile" {
+  description = "Platform profile: \"full\" (16 GB laptop) or \"lite\" (8 GB: one Kafka broker, no monitoring). See gitops/bootstrap/values.yaml."
+  type        = string
+  default     = "full"
+  validation {
+    condition     = contains(["full", "lite"], var.profile)
+    error_message = "profile must be \"full\" or \"lite\"."
+  }
+}
+
 variable "argocd_extra_values" {
   description = "Extra Helm values (YAML strings) merged after values/argocd.yaml, e.g. for a corporate proxy."
   type        = list(string)

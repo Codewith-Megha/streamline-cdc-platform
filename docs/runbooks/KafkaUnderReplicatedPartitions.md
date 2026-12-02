@@ -16,5 +16,5 @@ Check `kubectl describe pod` for `OOMKilled` and the node's memory.
 
 ## Mitigate
 Wait for the broker to rejoin (Strimzi restarts it). If it is OOMKilled
-repeatedly, raise the node pool's memory limit in `gitops/platform/kafka/kafka.yaml`
+repeatedly, raise the node pool's memory limit in `gitops/platform/kafka/base/kafka.yaml`
 or give Docker/WSL more memory.

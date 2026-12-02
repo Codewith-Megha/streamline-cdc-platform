@@ -9,6 +9,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # Argo CD pulls manifests from the remote git repo, not from this checkout.
 # Default to the current branch so feature branches can be tested end to end.
 GITOPS_REVISION="${GITOPS_REVISION:-$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD)}"
+# full (default) or lite (8 GB laptops); see README "Lite profile".
+PROFILE="${PROFILE:-full}"
+case "${PROFILE}" in full|lite) ;; *) die "PROFILE must be full or lite (got '${PROFILE}')" ;; esac
 if [ "${GITOPS_REVISION}" = "HEAD" ]; then
   die "detached HEAD: set GITOPS_REVISION to a branch, tag or commit that exists on the remote."
 fi
@@ -38,7 +41,7 @@ for _ in $(seq 1 60); do
 done
 curl -fsS -o /dev/null "${s3_endpoint}/healthz" || die "S3 endpoint did not become ready"
 
-log "Stack 2/2: Argo CD + root app (terraform/local/bootstrap, state in S3), tracking '${GITOPS_REVISION}'"
+log "Stack 2/2: Argo CD + root app (terraform/local/bootstrap, state in S3), tracking '${GITOPS_REVISION}', profile ${PROFILE}"
 # -reconfigure: the backend's bucket is recreated whenever the cluster is, so
 # never try to migrate state from a previous cluster's backend.
 # The backend endpoint is passed here so a non-default S3 host port works.
@@ -46,7 +49,8 @@ terraform -chdir="${BOOTSTRAP_DIR}" init -input=false -reconfigure \
   -backend-config="endpoints={s3=\"${s3_endpoint}\"}" >/dev/null
 terraform -chdir="${BOOTSTRAP_DIR}" apply -input=false -auto-approve \
   -var "kube_context=${KUBE_CONTEXT}" \
-  -var "gitops_revision=${GITOPS_REVISION}"
+  -var "gitops_revision=${GITOPS_REVISION}" \
+  -var "profile=${PROFILE}"
 
 "${REPO_ROOT}/scripts/wait-for-argocd.sh"
 

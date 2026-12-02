@@ -1,22 +1,38 @@
-{{- range .Values.apps }}
+{{- /*
+One Argo CD Application per entry in .Values.apps, for the selected profile:
+  - `profiles: [full]` limits an app to some profiles (default: all of them);
+  - `lite:` holds overrides (path, values, ...) deep-merged in the lite profile.
+*/}}
+{{- $profile := .Values.profile | default "full" }}
+{{- if not (has $profile (list "full" "lite")) }}
+{{- fail (printf "unknown profile %q (expected full or lite)" $profile) }}
+{{- end }}
+{{- range $entry := .Values.apps }}
+{{- $app := $entry }}
+{{- if and (eq $profile "lite") $entry.lite }}
+{{- $app = mergeOverwrite (deepCopy (omit $entry "lite")) $entry.lite }}
+{{- end }}
+{{- if or (not $app.profiles) (has $profile $app.profiles) }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ .name }}
+  name: {{ $app.name }}
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: {{ .syncWave | quote }}
+    argocd.argoproj.io/sync-wave: {{ $app.syncWave | quote }}
+  labels:
+    platform.streamline.dev/profile: {{ $profile }}
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
-  {{- if .chart }}
-    repoURL: {{ .chart.repoURL }}
-    chart: {{ .chart.name }}
-    targetRevision: {{ .chart.version | quote }}
-    {{- with .values }}
+  {{- if $app.chart }}
+    repoURL: {{ $app.chart.repoURL }}
+    chart: {{ $app.chart.name }}
+    targetRevision: {{ $app.chart.version | quote }}
+    {{- with $app.values }}
     helm:
       valuesObject:
         {{- toYaml . | nindent 8 }}
@@ -24,8 +40,8 @@ spec:
   {{- else }}
     repoURL: {{ required "repoURL is required" $.Values.repoURL | quote }}
     targetRevision: {{ $.Values.revision | quote }}
-    path: {{ required "each app needs a path or a chart" .path }}
-    {{- with .values }}
+    path: {{ required "each app needs a path or a chart" $app.path }}
+    {{- with $app.values }}
     # A path that holds a Helm chart (e.g. charts/orders-api) can take values too.
     helm:
       valuesObject:
@@ -34,8 +50,8 @@ spec:
   {{- end }}
   destination:
     server: https://kubernetes.default.svc
-    namespace: {{ .namespace }}
-  {{- with .ignoreDifferences }}
+    namespace: {{ $app.namespace }}
+  {{- with $app.ignoreDifferences }}
   # Fields owned by another controller at runtime (e.g. Argo Rollouts).
   ignoreDifferences:
     {{- toYaml . | nindent 4 }}
@@ -58,4 +74,5 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 3m
+{{- end }}
 {{- end }}

@@ -16,8 +16,12 @@ locals {
 
 resource "kubernetes_namespace_v1" "storage" {
   metadata {
-    name   = local.s3_namespace
-    labels = { "app.kubernetes.io/part-of" = "streamline-cdc-platform" }
+    name = local.s3_namespace
+    labels = {
+      "app.kubernetes.io/part-of" = "streamline-cdc-platform"
+      # Goldilocks creates recommendation-only VPAs here (Phase 5).
+      "goldilocks.fairwinds.com/enabled" = "true"
+    }
   }
 }
 
