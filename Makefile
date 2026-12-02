@@ -64,6 +64,14 @@ goldilocks: ## Open the Goldilocks dashboard on http://127.0.0.1:8085 (Ctrl-C to
 	@echo "Goldilocks: http://127.0.0.1:8085"
 	@kubectl --context $(KUBE_CONTEXT) -n rightsizing port-forward svc/goldilocks-dashboard 8085:80
 
+.PHONY: chaos
+chaos: ## Run a Chaos Mesh experiment and measure its impact (EXPERIMENT=connect-worker-kill; see chaos/)
+	@scripts/chaos-run.sh
+
+.PHONY: dr-test
+dr-test: ## DR drill: Velero backup of the orders namespace, delete it, restore, measure RTO/RPO
+	@scripts/dr-test.sh
+
 .PHONY: slo
 slo: ## Print the CDC freshness SLI and probe latency percentiles (WINDOW=1h)
 	@scripts/measure-lag.sh

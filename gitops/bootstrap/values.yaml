@@ -428,6 +428,21 @@ apps:
                 memoryRequest: 64Mi
                 memoryLimit: 512Mi
       configMaps:
+        # Velero 1.18 copies each volume in a short-lived "hosting" pod. Without
+        # this, those pods have no limits and Kyverno rejects them (found by the
+        # first DR drill run).
+        node-agent-config:
+          labels: {}
+          data:
+            node-agent-config.json: |
+              {
+                "podResources": {
+                  "cpuRequest": "50m",
+                  "cpuLimit": "1",
+                  "memoryRequest": "64Mi",
+                  "memoryLimit": "512Mi"
+                }
+              }
         # The init container Velero injects into restored pods to copy volume
         # data back before the app starts: pinned image and explicit limits.
         fs-restore-action-config:
@@ -449,6 +464,8 @@ apps:
         resources:
           requests: { cpu: 25m, memory: 64Mi }
           limits: { cpu: "1", memory: 512Mi }
+        extraArgs:
+          - --node-agent-configmap=velero-node-agent-config # chart prefixes configMaps with "velero-"
       kubectl:
         image:
           tag: v1.37.0 # only used by optional hook Jobs; pinned anyway
