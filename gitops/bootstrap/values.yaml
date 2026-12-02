@@ -222,6 +222,10 @@ apps:
       name: keda
       version: 2.21.1 # KEDA 2.21.1
     values:
+      image:
+        # The chart defaults to Always; tags are pinned, so IfNotPresent is
+        # equivalent and avoids a registry round-trip on every pod start.
+        pullPolicy: IfNotPresent
       resources:
         operator:
           requests: { cpu: 50m, memory: 64Mi }
