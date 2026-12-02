@@ -3,6 +3,9 @@
 # this repo tracks the same branch as the root.
 repoURL: ""
 revision: main
+# "full" (default, 16 GB laptop) or "lite" (8 GB laptop: one Kafka broker, no
+# monitoring/right-sizing). Set by `PROFILE=lite make up` through Terraform.
+profile: full
 
 # One Argo CD Application per entry. Each entry has either:
 #   path:  a directory in this repo (plain YAML or kustomize), or
@@ -89,6 +92,7 @@ apps:
   - name: monitoring
     namespace: monitoring
     syncWave: "1"
+    profiles: [full] # not in the 8 GB lite profile
     # The Grafana chart generates a random admin password on every render
     # (it reuses the old one only via a cluster `lookup`, which Argo CD's
     # rendering does not do). Keep the password created at first sync instead
@@ -209,6 +213,88 @@ apps:
           requests: { cpu: 20m, memory: 32Mi }
           limits: { cpu: 200m, memory: 64Mi }
 
+  # Autoscaling: KEDA scales orders-consumer on Kafka consumer-group lag.
+  - name: keda
+    namespace: keda
+    syncWave: "1"
+    chart:
+      repoURL: https://kedacore.github.io/charts
+      name: keda
+      version: 2.21.1 # KEDA 2.21.1
+    values:
+      resources:
+        operator:
+          requests: { cpu: 50m, memory: 64Mi }
+          limits: { cpu: 500m, memory: 256Mi }
+        metricServer:
+          requests: { cpu: 50m, memory: 64Mi }
+          limits: { cpu: 500m, memory: 256Mi }
+        webhooks:
+          requests: { cpu: 20m, memory: 48Mi }
+          limits: { cpu: 200m, memory: 128Mi }
+      prometheus:
+        operator:
+          enabled: true
+          podMonitor:
+            enabled: true
+
+  # Resource metrics API (kubectl top, VPA). kind's kubelets use self-signed
+  # serving certificates, hence --kubelet-insecure-tls (local cluster only).
+  - name: metrics-server
+    namespace: kube-system
+    syncWave: "1"
+    chart:
+      repoURL: https://kubernetes-sigs.github.io/metrics-server
+      name: metrics-server
+      version: 3.14.0 # metrics-server v0.9.0
+    values:
+      args:
+        - --kubelet-insecure-tls
+      resources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { cpu: 200m, memory: 192Mi }
+
+  # Right-sizing: the VPA recommender (no updater, no admission controller:
+  # it only *recommends*), and Goldilocks to create VPAs and show the advice.
+  - name: vpa
+    namespace: rightsizing
+    syncWave: "1"
+    profiles: [full] # not in the 8 GB lite profile
+    chart:
+      repoURL: https://kubernetes.github.io/autoscaler
+      name: vertical-pod-autoscaler
+      version: 0.17.0 # VPA 1.8.1
+    values:
+      admissionController:
+        enabled: false
+      updater:
+        enabled: false
+      recommender:
+        replicas: 1
+        resources:
+          requests: { cpu: 50m, memory: 128Mi }
+          limits: { cpu: 500m, memory: 256Mi }
+  - name: goldilocks
+    namespace: rightsizing
+    syncWave: "2" # needs the VPA CRDs
+    profiles: [full] # not in the 8 GB lite profile
+    chart:
+      repoURL: https://charts.fairwinds.com/stable
+      name: goldilocks
+      version: 11.3.2 # Goldilocks v4.16
+    values:
+      vpa:
+        enabled: false # installed by the "vpa" app
+      controller:
+        resources:
+          requests: { cpu: 25m, memory: 64Mi }
+          limits: { cpu: 250m, memory: 192Mi }
+      dashboard:
+        replicaCount: 1
+        resources:
+          requests: { cpu: 25m, memory: 64Mi }
+          limits: { cpu: 250m, memory: 192Mi }
+
   # --- wave 2: policies and stateful data services ------------------------
   - name: policies
     namespace: kyverno
@@ -220,20 +306,35 @@ apps:
     syncWave: "2"
   - name: kafka
     namespace: streaming
-    path: gitops/platform/kafka
+    path: gitops/platform/kafka/base
     syncWave: "2"
+    lite:
+      path: gitops/platform/kafka/lite # 1 broker, replication factor 1
 
   # Dashboards, recording/alerting rules, scrape configs, alert receivers.
   - name: observability
     namespace: monitoring
     path: observability
     syncWave: "2"
+    profiles: [full] # not in the 8 GB lite profile
 
   # --- wave 3: our workloads ---------------------------------------------
   - name: orders-api
     namespace: orders
     path: charts/orders-api # hand-written Helm chart, Argo Rollouts canary
     syncWave: "3"
+    lite:
+      values:
+        replicaCount: 1
+        podDisruptionBudget:
+          enabled: false # minAvailable 1 with 1 replica would block node drains
+        monitoring:
+          podMonitor:
+            enabled: false # no Prometheus in lite
+        rollout:
+          analysis:
+            prometheus:
+              enabled: false # canary keeps the readiness smoke test
     # Argo Rollouts adds the canary's pod-template-hash to this Service's
     # selector during a rollout; Argo CD must not revert it.
     ignoreDifferences:
@@ -246,13 +347,22 @@ apps:
       # Promote a new build by changing these two lines: the sha-<commit> tag
       # and digest come from the ci-app workflow summary for that commit.
       image:
-        tag: sha-3ce08eb
-        digest: sha256:d59a45b24f1249ef402dcebf1f3a3f856ae226ca3ba8164a9736c2c6595450c1
+        tag: sha-a4a38af
+        digest: sha256:a5388703235e2598a1bffd230bedced4965e3f10f70b5c91e81513d3195219c2
   - name: kafka-connect
     namespace: streaming
-    path: gitops/workloads/kafka-connect
+    path: gitops/workloads/kafka-connect/base
     syncWave: "3"
+    lite:
+      path: gitops/workloads/kafka-connect/lite # RF 1 internal topics, smaller heap
   - name: cdc-prober
     namespace: storage
     path: gitops/workloads/cdc-prober
     syncWave: "3"
+    profiles: [full] # not in the 8 GB lite profile
+  # Recommendation-only VPAs for the Rollout and operator-managed workloads.
+  - name: rightsizing
+    namespace: rightsizing
+    path: gitops/platform/rightsizing
+    syncWave: "3"
+    profiles: [full] # not in the 8 GB lite profile

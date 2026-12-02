@@ -31,6 +31,7 @@ resource "helm_release" "root_app" {
   set = [
     { name = "repoURL", value = var.gitops_repo_url },
     { name = "revision", value = var.gitops_revision },
+    { name = "profile", value = var.profile },
   ]
 
   depends_on = [helm_release.argocd]

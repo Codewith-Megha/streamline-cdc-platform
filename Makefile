@@ -7,7 +7,10 @@ SHELL := /usr/bin/env bash
 
 CLUSTER_NAME ?= streamline
 KUBE_CONTEXT := kind-$(CLUSTER_NAME)
-export CLUSTER_NAME
+# full (16 GB laptop) or lite (8 GB: one Kafka broker, no monitoring):
+#   PROFILE=lite make up
+PROFILE ?= full
+export CLUSTER_NAME PROFILE
 
 TF_DIRS := terraform/local/cluster terraform/local/bootstrap
 KUSTOMIZE_DIRS := $(shell find gitops -name kustomization.yaml -exec dirname {} \;)
@@ -24,7 +27,7 @@ prereqs: ## Check required tools, Docker and available memory
 	@scripts/check-prereqs.sh
 
 .PHONY: up
-up: prereqs ## Create the cluster, object store and Argo CD; wait until everything is synced
+up: prereqs ## Create everything and wait until all apps are synced (PROFILE=lite for 8 GB laptops)
 	@scripts/bootstrap.sh
 
 .PHONY: down
@@ -47,6 +50,19 @@ $(VENV)/.installed: $(APP_DIR)/requirements.txt $(APP_DIR)/requirements-dev.txt
 	python3 -m venv $(VENV)
 	$(VENV)/bin/pip install -q -r $(APP_DIR)/requirements-dev.txt
 	touch $@
+
+.PHONY: scale-demo
+scale-demo: ## Burst load and watch KEDA scale orders-consumer on Kafka lag (BURST_RATE=40 BURST_SECONDS=180)
+	@scripts/scale-demo.sh
+
+.PHONY: rightsizing
+rightsizing: ## Show VPA/Goldilocks resource recommendations
+	@scripts/rightsizing-report.sh
+
+.PHONY: goldilocks
+goldilocks: ## Open the Goldilocks dashboard on http://127.0.0.1:8085 (Ctrl-C to stop)
+	@echo "Goldilocks: http://127.0.0.1:8085"
+	@kubectl --context $(KUBE_CONTEXT) -n rightsizing port-forward svc/goldilocks-dashboard 8085:80
 
 .PHONY: slo
 slo: ## Print the CDC freshness SLI and probe latency percentiles (WINDOW=1h)

@@ -57,7 +57,7 @@ flowchart LR
 | Rule unit tests | `observability/rules/tests/` (`promtool test rules`, run by `make lint` and CI) |
 | Dashboards | `observability/dashboards/*.json`, loaded by Grafana's sidecar |
 | Scrape targets | `observability/monitors/` (Strimzi, CNPG, prober) + the orders-api chart's PodMonitor |
-| Exporter configs | `gitops/platform/kafka/metrics.yaml`, `gitops/workloads/kafka-connect/metrics.yaml`, `gitops/platform/postgres/monitoring-queries.yaml` |
+| Exporter configs | `gitops/platform/kafka/base/metrics.yaml`, `gitops/workloads/kafka-connect/base/metrics.yaml`, `gitops/platform/postgres/monitoring-queries.yaml` |
 
 See [ADR 0011](decisions/0011-observability-and-slo.md) for the design and a
 measured outage timeline.
