@@ -81,6 +81,43 @@ api_writes()    { curl -fsS -o /dev/null --max-time 5 -X POST "${API}/orders" -H
                     -d '{"customer_id": "dr-drill", "amount_cents": 1, "currency": "EUR"}'; }
 ns_gone()       { ! k get namespace "${NS}" >/dev/null 2>&1; }
 
+# Point the Debezium connector back at the restored replication slot. Its
+# offset in Kafka is later than anything the restored database has written, so
+# it would skip every new change until the WAL caught up. Strimzi's offset
+# management needs the connector stopped; this sets the offset's LSNs to the
+# slot's confirmed position and starts it again.
+CONNECTOR="orders-postgres-source"
+connector_state() { k -n streaming get kafkaconnectors.kafka.strimzi.io "${CONNECTOR}" -o jsonpath='{.status.connectorStatus.connector.state}' 2>/dev/null || true; }
+offsets_op_done() { [ -z "$(k -n streaming get kafkaconnectors.kafka.strimzi.io "${CONNECTOR}" -o jsonpath='{.metadata.annotations.strimzi\.io/connector-offsets}')" ]; }
+connector_is() { [ "$(connector_state)" = "$1" ]; }
+rewind_cdc_to_slot() {
+  local slot_lsn cm="${CONNECTOR}-offsets" kc=(-n streaming kafkaconnectors.kafka.strimzi.io "${CONNECTOR}")
+  slot_lsn="$(sql "SELECT (confirmed_flush_lsn - '0/0')::bigint FROM pg_replication_slots WHERE slot_name = 'debezium_orders'")"
+  [ -n "${slot_lsn}" ] || die "replication slot debezium_orders not found in the restored database"
+  k patch "${kc[@]}" --type merge -p '{"spec":{"state":"stopped"}}' >/dev/null
+  wait_for "connector ${CONNECTOR} to stop" 300 connector_is STOPPED
+  # Read the stored offset (Strimzi writes it to a ConfigMap), change its LSNs.
+  k -n streaming delete configmap "${cm}" --ignore-not-found >/dev/null
+  k patch "${kc[@]}" --type merge -p "{\"spec\":{\"listOffsets\":{\"toConfigMap\":{\"name\":\"${cm}\"}}}}" >/dev/null
+  k annotate "${kc[@]}" strimzi.io/connector-offsets=list --overwrite >/dev/null
+  wait_for "the connector offsets to be listed" 300 offsets_op_done
+  stored_lsn="$(k -n streaming get configmap "${cm}" -o jsonpath='{.data.offsets\.json}' | jq -r '.offsets[0].offset.lsn')"
+  k -n streaming get configmap "${cm}" -o jsonpath='{.data.offsets\.json}' \
+    | jq --argjson lsn "${slot_lsn}" '.offsets[0].offset |= (.lsn = $lsn | .lsn_commit = $lsn | .lsn_proc = $lsn)' \
+    > "${WORK}/offsets.json"
+  k -n streaming create configmap "${cm}" --from-file=offsets.json="${WORK}/offsets.json" \
+    --dry-run=client -o yaml | k apply -f - >/dev/null
+  k patch "${kc[@]}" --type merge -p "{\"spec\":{\"alterOffsets\":{\"fromConfigMap\":{\"name\":\"${cm}\"}}}}" >/dev/null
+  k annotate "${kc[@]}" strimzi.io/connector-offsets=alter --overwrite >/dev/null
+  wait_for "the connector offsets to be changed" 300 offsets_op_done
+  # Back to the state in git (running, no offset operations).
+  k patch "${kc[@]}" --type json -p '[{"op":"remove","path":"/spec/state"},{"op":"remove","path":"/spec/listOffsets"},{"op":"remove","path":"/spec/alterOffsets"}]' >/dev/null
+  k -n streaming delete configmap "${cm}" --ignore-not-found >/dev/null
+  wait_for "connector ${CONNECTOR} to run" 300 connector_is RUNNING
+  slot_lsn_used="${slot_lsn}"
+  log "CDC rewound from LSN ${stored_lsn} (offset in Kafka) to ${slot_lsn} (restored replication slot)"
+}
+
 # Highest order id already published downstream, from the newest S3 object of
 # each Kafka partition (keys are <partition>-<start offset>, under dt=/hr=
 # prefixes) over the last two hours. In a real disaster the database is gone,
@@ -214,8 +251,8 @@ mark restore_done; log "Velero restore completed in $(secs restore_start restore
 # written after the backup are gone from Postgres but their change events are
 # in Kafka and S3. Two things must be fixed before anything writes again:
 #  - ids: the sequence would hand out ids already published with other data;
-#  - CDC: the connector must stream from the restored replication slot
-#    (offset.mismatch.strategy=trust_slot in the connector config).
+#  - CDC: the connector must stream from the restored replication slot, not
+#    from its later offset in Kafka (rewind_cdc_to_slot).
 # So writers stay at zero until the sequence has moved past the highest id
 # that downstream has seen.
 api_replicas="$(k -n "${NS}" get rollouts.argoproj.io orders-api -o jsonpath='{.spec.replicas}')"
@@ -233,6 +270,9 @@ published_max="$(max_published_id)"
 next_id=$(( (published_max > restored_max ? published_max : restored_max) + 1 ))
 sql "SELECT setval(pg_get_serial_sequence('orders', 'id'), ${next_id}, false)" >/dev/null
 log "Restored ${restored_count} orders (max id ${restored_max}); highest id already in S3: ${published_max}; new orders start at ${next_id}"
+
+rewind_cdc_to_slot
+mark cdc_rewound
 
 k -n "${NS}" patch rollouts.argoproj.io orders-api --type merge -p "{\"spec\":{\"replicas\":${api_replicas}}}" >/dev/null
 k -n "${NS}" scale deployment orders-loadgen --replicas="${loadgen_replicas}" >/dev/null
@@ -277,6 +317,7 @@ cat > "${REPORT}" <<EOF
 | Orders before the backup / restored / check | ${pre_count} / ${restored_count} / all ${pre_count} restored |
 | Order ids after the restore | continue from ${next_id} (highest id already in S3: ${published_max}), so no id is reused |
 | **RPO**: orders written after the backup, lost from Postgres | **${lost}** (max id ${dis_max} at deletion, ${pre_max} in the backup); RPO = time since the last backup. Their change events are still in Kafka and S3 |
+| CDC connector rewound to the restored replication slot | from LSN ${stored_lsn} to ${slot_lsn_used} in $(secs db_ready cdc_rewound) s |
 | Argo CD back to Synced/Healthy after resuming auto-sync | $(secs api_ready gitops_ok) s |
 | CDC check after the restore (insert -> S3) | ${cdc_latency} |
 EOF

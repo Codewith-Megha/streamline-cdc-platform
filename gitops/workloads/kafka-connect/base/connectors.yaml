@@ -26,13 +26,13 @@ spec:
     publication.autocreate.mode: filtered # publication covers only the included tables
     table.include.list: public.orders
     snapshot.mode: initial # copy existing rows once, then stream changes
-    # After Postgres is restored from a backup, the replication slot is back
-    # at the backup's position while the offset stored in Kafka is later. The
-    # default ("no_validation") streams from the stored offset and silently
-    # skips every change the restored database writes below it; the DR drill
-    # lost changes this way. The slot is the truth about the database we
-    # actually have, so stream from it (ADR 0015).
-    offset.mismatch.strategy: trust_slot
+    # After Postgres is restored from a backup, the replication slot is back at
+    # the backup's position while the offset stored in Kafka is later, and
+    # Debezium resumes from the offset: it would silently skip what the
+    # restored database writes below it. No offset.mismatch.strategy covers a
+    # slot that is *behind* the offset, so scripts/dr-test.sh rewinds the
+    # stored offset to the slot (Strimzi alterOffsets) before writes resume.
+    # See docs/postmortems/2026-12-03-cdc-skipped-changes-after-restore.md.
     # The S3 sink has no use for Kafka tombstones (null values) after deletes.
     tombstones.on.delete: false
 ---
