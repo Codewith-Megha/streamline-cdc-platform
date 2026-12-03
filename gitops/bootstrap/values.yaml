@@ -321,29 +321,50 @@ apps:
 
   # Reliability (Phase 6): Chaos Mesh injects the faults in chaos/, Velero
   # backs up and restores namespaces (scripts/dr-test.sh). Both only in full.
-  - name: chaos-mesh
-    namespace: chaos-mesh
+  # Issues the TLS certificates Chaos Mesh needs (webhooks, controller <->
+  # daemon mTLS). Chaos Mesh's own self-signed mode is broken in chart 2.8.9:
+  # one render gives the webhooks, the webhook server and the daemon mTLS pair
+  # different CAs (ADR 0014).
+  - name: cert-manager
+    namespace: cert-manager
     syncWave: "1"
     profiles: [full] # not in the 8 GB lite profile
-    # Without cert-manager the chart generates a new CA, webhook and mTLS
-    # certificates (and a random "rollme" pod annotation to reload them) on
-    # every render. Keep what the first sync created; otherwise self-heal
-    # would rotate the certificates and restart the pods on every refresh.
+    chart:
+      repoURL: quay.io/jetstack/charts # OCI registry
+      name: cert-manager
+      version: v1.21.3
+    values:
+      crds:
+        enabled: true
+        keep: true # never delete everyone's certificates with the app
+      resources:
+        requests: { cpu: 10m, memory: 48Mi }
+        limits: { cpu: 200m, memory: 192Mi }
+      webhook:
+        resources:
+          requests: { cpu: 10m, memory: 32Mi }
+          limits: { cpu: 200m, memory: 128Mi }
+      cainjector:
+        resources:
+          requests: { cpu: 10m, memory: 48Mi }
+          limits: { cpu: 200m, memory: 192Mi }
+      # A post-install hook Job that only checks the API is up; Argo CD's
+      # health checks already cover that.
+      startupapicheck:
+        enabled: false
+
+  - name: chaos-mesh
+    namespace: chaos-mesh
+    syncWave: "2" # needs the cert-manager CRDs
+    profiles: [full] # not in the 8 GB lite profile
+    # cert-manager's cainjector fills in the webhooks' caBundle at runtime.
     ignoreDifferences:
-      - kind: Secret
-        jsonPointers: [/data]
       - group: admissionregistration.k8s.io
         kind: MutatingWebhookConfiguration
         jqPathExpressions: ['.webhooks[].clientConfig.caBundle']
       - group: admissionregistration.k8s.io
         kind: ValidatingWebhookConfiguration
         jqPathExpressions: ['.webhooks[].clientConfig.caBundle']
-      - group: apps
-        kind: Deployment
-        jsonPointers: [/spec/template/metadata/annotations/rollme]
-      - group: apps
-        kind: DaemonSet
-        jsonPointers: [/spec/template/metadata/annotations/rollme]
     chart:
       repoURL: https://charts.chaos-mesh.org
       name: chaos-mesh
@@ -351,6 +372,9 @@ apps:
     values:
       images:
         registry: ghcr.io # official mirror of cr.chaos-mesh.dev
+      webhook:
+        certManager:
+          enabled: true # certificates from cert-manager (app above)
       enableProfiling: false
       controllerManager:
         replicaCount: 1 # default 3 (leader election); one is enough here
