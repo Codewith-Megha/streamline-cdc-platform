@@ -10,6 +10,11 @@ configs:
     # TLS is terminated nowhere on a laptop; the UI is only bound to 127.0.0.1.
     # In a real cluster, terminate TLS at the ingress/gateway instead.
     server.insecure: true
+    # Render at most 2 manifests at a time. The repo-server runs Helm for
+    # every chart app (21 in the full profile); rendering them all at once
+    # on a laptop ran it out of memory and restarted it, leaving apps with
+    # sync status "Unknown".
+    reposerver.parallelism.limit: 2
   cm:
     # Faster feedback while developing; the default is 180s.
     timeout.reconciliation: 60s
@@ -84,8 +89,10 @@ server:
 
 repoServer:
   resources:
-    requests: { cpu: 25m, memory: 64Mi }
-    limits: { cpu: "1", memory: 512Mi }
+    requests: { cpu: 25m, memory: 128Mi }
+    # Large charts (kube-prometheus-stack, Chaos Mesh, Velero) are rendered
+    # in memory; 512Mi was not enough once Phase 6 added three charts.
+    limits: { cpu: "1", memory: 1Gi }
 
 applicationSet:
   resources:
