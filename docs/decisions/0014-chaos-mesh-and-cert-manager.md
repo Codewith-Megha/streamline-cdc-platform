@@ -64,4 +64,5 @@ to issue in-cluster certificates, so later work can reuse it.
 - **−** Two more apps in the full profile (cert-manager and Chaos Mesh).
 - **−** `NetworkChaos` uses `tc netem`, which needs the `sch_netem` kernel
   module on the Docker host. The runner stops with a clear message if the
-  fault cannot be injected. See the README for where it could not be measured.
+  fault cannot be injected. The VM used for most results lacks it, so this
+  experiment was measured on a WSL2 laptop instead (see the README).
