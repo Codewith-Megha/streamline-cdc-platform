@@ -132,11 +132,15 @@ done
 if [ "${injected}" != "True" ]; then
   warn "Chaos Mesh could not inject the fault within 60s:"
   k -n "${NS}" get "${KIND,,}" "${NAME}" -o json \
-    | jq -r '.status.experiment.containerRecords[]?.events[]? | "  \(.operation) \(.type): \(.message // "")"' >&2 || true
+    | jq -r '.status.experiment.containerRecords[]?.events[]? | "  \(.operation) \(.type): \(.message // "")"' | sort -u >&2 || true
   k -n "${NS}" get events --field-selector "involvedObject.name=${NAME}" 2>/dev/null | tail -5 >&2 || true
   if [ "${KIND}" = "NetworkChaos" ]; then
     warn "NetworkChaos uses tc netem: the Docker host kernel needs the sch_netem module (modprobe sch_netem)."
   fi
+  # Chaos Mesh cannot "recover" a fault it never applied, so its finalizer
+  # would keep the object forever. Nothing was injected, so it is safe to drop.
+  k delete -f "${FILE}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  k -n "${NS}" patch "${KIND,,}" "${NAME}" --type merge -p '{"metadata":{"finalizers":null}}' >/dev/null 2>&1 || true
   die "experiment not injected; nothing was measured"
 fi
 log "Injected at +$(( (INJECT_MS - START_MS) / 1000 ))s; observing for ${OBSERVE_SECONDS}s"
