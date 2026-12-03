@@ -42,13 +42,38 @@ fi
 
 log "Stack 1/2: kind cluster + SeaweedFS object store (terraform/local/cluster)"
 terraform -chdir="${CLUSTER_DIR}" init -input=false -upgrade=false >/dev/null
+
+# Upgrading a running cluster (as opposed to a fresh `make up`):
+if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  # Argo CD tracks the branch, so after a merge it may already have synced an
+  # app whose namespace this stack is meant to create (with its credentials),
+  # e.g. `velero` in Phase 6. Adopt such a namespace instead of failing with
+  # "already exists".
+  tf_namespaces="$(grep -ho 'resource "kubernetes_namespace_v1" "[a-z0-9-]*"' "${CLUSTER_DIR}"/*.tf | cut -d'"' -f4)"
+  for ns in ${tf_namespaces}; do
+    if [ -z "$(terraform -chdir="${CLUSTER_DIR}" state list "kubernetes_namespace_v1.${ns}" 2>/dev/null)" ] \
+      && kubectl --context "${KUBE_CONTEXT}" get namespace "${ns}" >/dev/null 2>&1; then
+      log "Namespace ${ns} already exists (created by Argo CD); adopting it into Terraform state"
+      terraform -chdir="${CLUSTER_DIR}" import -input=false "kubernetes_namespace_v1.${ns}" "${ns}" >/dev/null
+    fi
+  done
+  # Kyverno's webhooks fail closed: while its admission controller is down or
+  # restarting, every change to a Deployment (SeaweedFS here) is rejected.
+  if kubectl --context "${KUBE_CONTEXT}" -n kyverno get deploy kyverno-admission-controller >/dev/null 2>&1; then
+    log "Waiting for Kyverno's admission controller (its webhooks block changes while it is down)"
+    kubectl --context "${KUBE_CONTEXT}" -n kyverno rollout status deploy/kyverno-admission-controller --timeout=300s \
+      || die "Kyverno's admission controller is not ready: check 'kubectl -n kyverno get pods' (often memory)"
+  fi
+fi
 terraform -chdir="${CLUSTER_DIR}" apply -input=false -auto-approve
 
 export_s3_credentials
 s3_endpoint="$(terraform -chdir="${CLUSTER_DIR}" output -raw s3_endpoint)"
 
+# Up to 5 minutes: after a laptop reboot every pod starts at once and
+# SeaweedFS can take a few minutes to answer.
 log "Waiting for the S3 endpoint ${s3_endpoint}"
-for _ in $(seq 1 60); do
+for _ in $(seq 1 150); do
   if curl -fsS -o /dev/null "${s3_endpoint}/healthz"; then break; fi
   sleep 2
 done
