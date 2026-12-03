@@ -462,6 +462,7 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | DR backup cost (Postgres fenced for a consistent copy) | 32.7 s of write downtime; backup 6.7 s for 234 MB of pgdata |
 | Chaos: kill the Kafka Connect worker ([report](chaos/reports/20261203T093324Z-connect-worker-kill.md)) | CDC stalled ~45 s (max freshness 44.7 s vs 9.8 s baseline), back to baseline +31 s, 0 of 60 probes lost, 0 over the 60 s SLO. **No alert fires**: the stall stays under the SLO |
 | Chaos: kill one of 3 Kafka nodes ([report](chaos/reports/20261203T093850Z-kafka-broker-kill.md)) | no measurable impact (max freshness 8.4 s vs 8.8 s baseline), node ready again after 23 s, 0 probes lost |
+| `make up` from scratch → all 21 apps Synced/Healthy (Phase 6, full, images pre-cached, 2026-12-03); `make demo` afterwards 2.2 s | 656 s |
 | `make up` from scratch → all 18 apps Synced/Healthy (Phase 5, full, images pre-cached, 2026-12-02) | 523 s |
 | `PROFILE=lite make up` from scratch → all 12 apps Synced/Healthy (2 kind nodes) | 337 s |
 | Memory, full profile (3 nodes, under load) | ~9.3 GiB (`docker stats`); pods' working set ~7.5 GiB |
