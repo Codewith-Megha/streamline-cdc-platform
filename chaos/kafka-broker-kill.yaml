@@ -1,0 +1,22 @@
+# Kill one of the three Kafka nodes (KRaft broker + controller) without a
+# graceful shutdown, as if its node had crashed.
+# Hypothesis: replication factor 3 with min.insync.replicas 2 keeps every
+# partition writable; Debezium and the S3 sink reconnect to the new leaders,
+# no change event is lost, and CDC freshness stays within the 60 s SLO.
+# Run: make chaos EXPERIMENT=kafka-broker-kill
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: kafka-broker-kill
+  namespace: streaming
+  labels:
+    app.kubernetes.io/part-of: streamline-cdc-platform
+spec:
+  action: pod-kill
+  mode: one # one random pod that matches the selector
+  gracePeriod: 0 # SIGKILL, no clean shutdown
+  selector:
+    namespaces: [streaming]
+    labelSelectors:
+      strimzi.io/cluster: cdc
+      strimzi.io/pool-name: dual # the Kafka nodes, not the entity operator

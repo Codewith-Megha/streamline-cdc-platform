@@ -184,7 +184,13 @@ apps:
             limits: { cpu: 200m, memory: 128Mi }
           # Receivers are AlertmanagerConfig resources (observability/alerting);
           # apply them to all alerts, not just those from their own namespace.
-          alertmanagerConfigSelector: {}
+          # Only receivers switched on by `make alerts-discord|slack` (which
+          # creates the webhook Secret and adds this label) are used. Selecting
+          # them all made the operator reject the ones without a Secret, and
+          # PrometheusOperatorRejectedResources fired forever (found in Phase 6).
+          alertmanagerConfigSelector:
+            matchLabels:
+              alerting.streamline.dev/enabled: "true"
           alertmanagerConfigMatcherStrategy:
             type: None
       grafana:
@@ -318,6 +324,189 @@ apps:
         resources:
           requests: { cpu: 25m, memory: 64Mi }
           limits: { cpu: 250m, memory: 192Mi }
+
+  # Reliability (Phase 6): Chaos Mesh injects the faults in chaos/, Velero
+  # backs up and restores namespaces (scripts/dr-test.sh). Both only in full.
+  # Issues the TLS certificates Chaos Mesh needs (webhooks, controller <->
+  # daemon mTLS). Chaos Mesh's own self-signed mode is broken in chart 2.8.9:
+  # one render gives the webhooks, the webhook server and the daemon mTLS pair
+  # different CAs (ADR 0014).
+  - name: cert-manager
+    namespace: cert-manager
+    syncWave: "1"
+    profiles: [full] # not in the 8 GB lite profile
+    chart:
+      repoURL: quay.io/jetstack/charts # OCI registry
+      name: cert-manager
+      version: v1.21.3
+    values:
+      crds:
+        enabled: true
+        keep: true # never delete everyone's certificates with the app
+      resources:
+        requests: { cpu: 10m, memory: 48Mi }
+        limits: { cpu: 200m, memory: 192Mi }
+      webhook:
+        resources:
+          requests: { cpu: 10m, memory: 32Mi }
+          limits: { cpu: 200m, memory: 128Mi }
+      cainjector:
+        resources:
+          requests: { cpu: 10m, memory: 48Mi }
+          limits: { cpu: 200m, memory: 192Mi }
+      # A post-install hook Job that only checks the API is up; Argo CD's
+      # health checks already cover that.
+      startupapicheck:
+        enabled: false
+
+  - name: chaos-mesh
+    namespace: chaos-mesh
+    syncWave: "2" # needs the cert-manager CRDs
+    profiles: [full] # not in the 8 GB lite profile
+    # The chart picks the cert-manager API version from .Capabilities and
+    # falls back to the long-gone v1alpha2 when it cannot see cert-manager.io/v1.
+    # Setting this replaces the cluster's list, so it names every API version
+    # the chart checks for (webhooks, Ingress) too.
+    helmApiVersions:
+      - cert-manager.io/v1
+      - admissionregistration.k8s.io/v1
+      - networking.k8s.io/v1/Ingress
+    # cert-manager's cainjector fills in the webhooks' caBundle at runtime.
+    ignoreDifferences:
+      - group: admissionregistration.k8s.io
+        kind: MutatingWebhookConfiguration
+        jqPathExpressions: ['.webhooks[].clientConfig.caBundle']
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+        jqPathExpressions: ['.webhooks[].clientConfig.caBundle']
+    chart:
+      repoURL: https://charts.chaos-mesh.org
+      name: chaos-mesh
+      version: 2.8.9 # Chaos Mesh v2.8.9
+    values:
+      images:
+        registry: ghcr.io # official mirror of cr.chaos-mesh.dev
+      webhook:
+        certManager:
+          enabled: true # certificates from cert-manager (app above)
+      enableProfiling: false
+      controllerManager:
+        replicaCount: 1 # default 3 (leader election); one is enough here
+        # Only for chaosd (physical machines), which we don't use; it would
+        # also add another generated CA.
+        chaosdSecurityMode: false
+        resources:
+          requests: { cpu: 25m, memory: 128Mi }
+          limits: { cpu: 500m, memory: 384Mi }
+      chaosDaemon:
+        # kind nodes run containerd, not Docker.
+        runtime: containerd
+        socketPath: /run/containerd/containerd.sock
+        resources:
+          requests: { cpu: 25m, memory: 64Mi }
+          limits: { cpu: 500m, memory: 256Mi }
+      # Experiments are YAML in git, applied by scripts/chaos-run.sh: no UI.
+      dashboard:
+        create: false
+      # Only needed for DNSChaos, which we don't use.
+      dnsServer:
+        create: false
+
+  - name: velero
+    namespace: velero # created by Terraform with the S3 credentials
+    syncWave: "1"
+    profiles: [full] # not in the 8 GB lite profile
+    chart:
+      repoURL: https://vmware-tanzu.github.io/helm-charts
+      name: velero
+      version: 12.2.5 # chart for Velero 1.18
+    values:
+      image:
+        tag: v1.18.5 # latest patch of the 1.18 line this chart targets
+      # CRDs come from the chart's crds/ directory (Argo CD applies them);
+      # the pre-install kubectl Job is not needed.
+      upgradeCRDs: false
+      initContainers:
+        # Object storage plugin (S3 API). v1.14 is the line for Velero 1.18.
+        - name: velero-plugin-for-aws
+          image: velero/velero-plugin-for-aws:v1.14.5
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - mountPath: /target
+              name: plugins
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+      credentials:
+        useSecret: true
+        existingSecret: velero-s3 # terraform/local/cluster/seaweedfs.tf
+      configuration:
+        backupStorageLocation:
+          - name: default
+            provider: aws
+            bucket: velero-backups
+            default: true
+            config:
+              region: us-east-1 # required by the SDK; SeaweedFS ignores it
+              s3ForcePathStyle: "true"
+              s3Url: http://seaweedfs-s3.storage.svc.cluster.local:8333
+        # No volume snapshot provider on kind: volume data is copied file by
+        # file by the node agent (Kopia), see deployNodeAgent.
+        volumeSnapshotLocation: []
+        uploaderType: kopia
+        defaultVolumesToFsBackup: false # opted in per backup by dr-test.sh
+        # Kopia repository maintenance runs as Jobs; Kyverno requires limits.
+        repositoryMaintenanceJob:
+          repositoryConfigData:
+            global:
+              keepLatestMaintenanceJobs: 3
+              podResources:
+                cpuRequest: 50m
+                cpuLimit: 500m
+                memoryRequest: 64Mi
+                memoryLimit: 512Mi
+      configMaps:
+        # Velero 1.18 copies each volume in a short-lived "hosting" pod. Without
+        # this, those pods have no limits and Kyverno rejects them (found by the
+        # first DR drill run).
+        node-agent-config:
+          labels: {}
+          data:
+            node-agent-config.json: |
+              {
+                "podResources": {
+                  "cpuRequest": "50m",
+                  "cpuLimit": "1",
+                  "memoryRequest": "64Mi",
+                  "memoryLimit": "512Mi"
+                }
+              }
+        # The init container Velero injects into restored pods to copy volume
+        # data back before the app starts: pinned image and explicit limits.
+        fs-restore-action-config:
+          labels:
+            velero.io/plugin-config: ""
+            velero.io/pod-volume-restore: RestoreItemAction
+          data:
+            image: velero/velero:v1.18.5
+            cpuRequest: 50m
+            memRequest: 64Mi
+            cpuLimit: 500m
+            memLimit: 256Mi
+      snapshotsEnabled: false
+      deployNodeAgent: true
+      resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { cpu: "1", memory: 512Mi }
+      nodeAgent:
+        resources:
+          requests: { cpu: 25m, memory: 64Mi }
+          limits: { cpu: "1", memory: 512Mi }
+        extraArgs:
+          - --node-agent-configmap=velero-node-agent-config # chart prefixes configMaps with "velero-"
+      kubectl:
+        image:
+          tag: v1.37.0 # only used by optional hook Jobs; pinned anyway
 
   # --- wave 2: policies and stateful data services ------------------------
   - name: policies

@@ -60,6 +60,11 @@ configs:
       name: prometheus-community
       url: ghcr.io/prometheus-community/charts
       enableOCI: "true"
+    jetstack:
+      type: helm
+      name: jetstack
+      url: quay.io/jetstack/charts
+      enableOCI: "true"
 
 controller:
   # The controller caches every resource it manages. With all 14 apps

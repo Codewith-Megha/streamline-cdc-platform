@@ -1,8 +1,9 @@
 # Optional chat notifications. Each AlertmanagerConfig points at a Secret that
-# is NOT in git; create it with `make alerts-discord` / `make alerts-slack`.
-# Until the Secret exists, the Prometheus Operator skips that config and
-# Alertmanager keeps running with its default (no-op) receiver. Alerts are
-# always visible in the Alertmanager and Grafana UIs either way.
+# is NOT in git. `make alerts-discord` / `make alerts-slack` creates the Secret
+# and labels the config alerting.streamline.dev/enabled=true; Alertmanager only
+# selects labelled configs (gitops/bootstrap/values.yaml). Until then it runs
+# with its default (no-op) receiver. Alerts are always visible in the
+# Alertmanager and Grafana UIs either way.
 apiVersion: monitoring.coreos.com/v1alpha1
 kind: AlertmanagerConfig
 metadata:
