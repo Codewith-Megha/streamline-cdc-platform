@@ -99,7 +99,16 @@ The ineffective `offset.mismatch.strategy: trust_slot` was removed from the
 connector. Its config now carries a comment that points to this postmortem.
 
 ## Verification
-VERIFICATION_PLACEHOLDER
+Drill run 5 with the fix ([report](../dr/20261203T101317Z-dr-test.md)) passed every check:
+
+| Check | Result |
+|---|---|
+| Offset vs restored slot before the rewind | `0/C00BE38` vs `0/B00F120` (16,764,184 bytes apart: the same gap as runs 3 and 4) |
+| Rewind (stop connector, alter offset, start) | 7.6 s, while writers were stopped |
+| RTO (restore started → orders-api serving) | 36.8 s, including the rewind |
+| Orders from before the backup | all 3,412 restored |
+| Order ids | restored max 3481; highest id already in S3 3549; new ids start at 3550, so none is reused |
+| Insert after the restore → object in S3 | **6.3 s** (it never arrived in runs 3 and 4) |
 
 ## What went well
 - The drill checks outcomes end to end (insert → S3) instead of trusting exit
