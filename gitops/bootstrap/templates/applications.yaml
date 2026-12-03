@@ -32,10 +32,18 @@ spec:
     repoURL: {{ $app.chart.repoURL }}
     chart: {{ $app.chart.name }}
     targetRevision: {{ $app.chart.version | quote }}
-    {{- with $app.values }}
+    {{- if or $app.values $app.helmApiVersions }}
     helm:
+      {{- with $app.helmApiVersions }}
+      # Extra API versions for the chart's .Capabilities checks, for CRDs
+      # that Argo CD does not pass to Helm when rendering.
+      apiVersions:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $app.values }}
       valuesObject:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
     {{- end }}
   {{- else }}
     repoURL: {{ required "repoURL is required" $.Values.repoURL | quote }}
