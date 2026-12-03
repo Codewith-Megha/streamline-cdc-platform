@@ -200,9 +200,21 @@ apps:
         service:
           type: NodePort
           nodePort: 30300 # mapped to 127.0.0.1:3000 by kind
+        # Grafana runs its database migrations and loads every dashboard at
+        # startup. With a 500m CPU limit on a busy laptop that took longer than
+        # the chart's ~160 s liveness window, so it was killed in a loop. A
+        # startup probe gives it up to 5 minutes, and a full CPU while busy.
         resources:
           requests: { cpu: 50m, memory: 128Mi }
-          limits: { cpu: 500m, memory: 384Mi }
+          limits: { cpu: "1", memory: 384Mi }
+        startupProbe:
+          httpGet: { path: /healthz, port: grafana }
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 60
+        readinessProbe:
+          httpGet: { path: /api/health, port: grafana }
+          timeoutSeconds: 5
         sidecar:
           resources:
             requests: { cpu: 10m, memory: 64Mi }
