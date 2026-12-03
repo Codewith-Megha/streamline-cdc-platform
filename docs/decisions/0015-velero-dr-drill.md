@@ -26,6 +26,9 @@ delete the namespace for real, restore it, and **measure** the recovery time
 - **Restore without GitOps fighting it:** the drill pauses Argo CD auto-sync for
   the apps that own `orders` (root first), so Argo CD does not recreate an empty
   database before the restore. It resumes them at the end, or on any failure.
+- **Reconnect the data path before writes resume:** writers stay at 0
+  replicas until the Debezium offset matches the restored slot and the id
+  sequence is past every id already published (findings 5 and 6 below).
 - **Checks, not just exit codes:** the drill fails unless the backup holds the
   `pgdata` volume, and unless every order that existed before the backup is back.
   It then resumes GitOps, waits for every app to be Synced/Healthy, and runs the
@@ -48,18 +51,37 @@ These were all real bugs, found by running the drill rather than by review:
    The fix: exclude HPAs from the restore and let KEDA recreate them.
 4. Plain `backup` in kubectl resolves to CloudNativePG's `Backup` kind, so the
    script uses fully qualified names (`backups.velero.io`).
+5. **CDC silently skipped every change after the restore.** Debezium's offset
+   lives in Kafka, which was not restored, so it was ~16 MB of WAL ahead of the
+   restored replication slot. The connector stayed RUNNING and filtered out the
+   new writes as already processed. `offset.mismatch.strategy: trust_slot` did
+   not help (it only moves the offset forward). The fix: with the writers
+   stopped, the drill stops the connector and rewinds its offset to the slot
+   with Strimzi's `listOffsets`/`alterOffsets`. See the
+   [postmortem](../postmortems/2026-12-03-cdc-skipped-changes-after-restore.md).
+6. **Restored ids collided with published ones.** The restored sequence handed
+   out ids that orders lost in the disaster had already used in S3. The drill
+   now sets the sequence past the highest id found in the bucket before the
+   writers start.
 
 ## Consequences
 - **+** RTO and RPO are measured numbers from a real deletion (see the README
   and `docs/dr/`).
 - **−** The backup costs a short write outage, because the copy is made while
   Postgres is fenced. Fine for a drill, not for hourly backups of a busy database.
+- **−** Restoring Postgres is not enough for CDC: the Kafka-side state
+  (connector offsets) must be made to match. The drill automates that; a
+  manual restore has to repeat the same steps.
 - **−** The backups live in the same SeaweedFS that runs in the cluster. This
   covers losing a namespace, not losing the cluster.
 
 ## In production on AWS
 - Postgres: CloudNativePG's own continuous backup (base backups plus WAL
   archiving to S3, point-in-time recovery). RPO is seconds, with no fencing.
+- CDC after a restore: a new replication slot and a fresh Debezium snapshot
+  (new connector name or an incremental snapshot through the signal table),
+  with downstream consumers deduplicating by primary key and LSN, rather than
+  rewinding an old offset.
 - Velero for the Kubernetes objects and other volumes, with EBS CSI snapshots,
   writing to an S3 bucket in another region with versioning and Object Lock.
   The drill runs on a schedule against a scratch cluster.
