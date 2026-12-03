@@ -106,7 +106,7 @@ rewind_cdc_to_slot() {
     | jq --argjson lsn "${slot_lsn}" '.offsets[0].offset |= (.lsn = $lsn | .lsn_commit = $lsn | .lsn_proc = $lsn)' \
     > "${WORK}/offsets.json"
   k -n streaming create configmap "${cm}" --from-file=offsets.json="${WORK}/offsets.json" \
-    --dry-run=client -o yaml | k apply -f - >/dev/null
+    --dry-run=client -o yaml | k replace -f - >/dev/null
   k patch "${kc[@]}" --type merge -p "{\"spec\":{\"alterOffsets\":{\"fromConfigMap\":{\"name\":\"${cm}\"}}}}" >/dev/null
   k annotate "${kc[@]}" strimzi.io/connector-offsets=alter --overwrite >/dev/null
   wait_for "the connector offsets to be changed" 300 offsets_op_done

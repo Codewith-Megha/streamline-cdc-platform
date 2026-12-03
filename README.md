@@ -21,8 +21,8 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 | 3. CI/CD & supply chain | GitHub Actions, Trivy, Checkov, gitleaks, SBOM, cosign, Kyverno, Argo Rollouts | ✅ done |
 | 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ✅ done |
 | 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ✅ done |
-| 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | ⏳ next |
-| 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | planned |
+| 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | ✅ done |
+| 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | ⏳ next |
 
 ## Architecture
 
@@ -73,6 +73,8 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | kube-prometheus-stack (Prometheus / Grafana) | 94.3.0 (3.16.0 / 13.3.2) | [ADR 0011](docs/decisions/0011-observability-and-slo.md) |
 | KEDA | 2.21.1 | [ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md) |
 | metrics-server / VPA (recommender) / Goldilocks | 0.9.0 / 1.8.1 / 4.16 | [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md) |
+| Chaos Mesh / cert-manager | 2.8.9 / 1.21.3 | [ADR 0014](docs/decisions/0014-chaos-mesh-and-cert-manager.md) |
+| Velero / AWS plugin (Kopia file-system backup) | 1.18.5 (chart 12.2.5) / 1.14.5 | [ADR 0015](docs/decisions/0015-velero-dr-drill.md) |
 | Trivy / Checkov / gitleaks / Syft / cosign | 0.76.2 / 3.4.12 / 8.30.1 / via sbom-action 0.24.4 / 3.1.6 | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 
 ## Quickstart
@@ -120,7 +122,7 @@ Push your branch before running `make up`.
 make up
 ```
 
-`make up` creates everything and blocks until all Argo CD apps (18 in the full
+`make up` creates everything and blocks until all Argo CD apps (21 in the full
 profile) are Synced and Healthy. Our two images are not built locally: the cluster pulls the
 versions that CI built, scanned and signed, pinned by digest in `gitops/`, and
 Kyverno checks their signatures before they run. The first run downloads about
@@ -257,6 +259,36 @@ This opens the Goldilocks dashboard on http://127.0.0.1:8085. VPA only
 *recommends*; the recommendations were applied to the manifests as a reviewed
 change. See [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md).
 
+### Break it on purpose (chaos + DR)
+
+Full profile only. Each run writes a report with measured numbers.
+
+```bash
+make chaos EXPERIMENT=connect-worker-kill
+```
+
+Experiments are in [`chaos/`](chaos/): `kafka-broker-kill`,
+`connect-worker-kill` and `postgres-network-delay`. The runner sends a probe
+order every 5 s through orders-api, injects the fault, and measures when each
+probe lands in S3. It also records pod readiness and firing alerts, then writes
+`chaos/reports/<time>-<experiment>.md`. See
+[ADR 0014](docs/decisions/0014-chaos-mesh-and-cert-manager.md).
+`postgres-network-delay` uses `tc netem`, so the Docker host's kernel needs the
+`sch_netem` module.
+
+```bash
+make dr-test
+```
+
+The DR drill backs up the `orders` namespace with Velero and **deletes it**
+while the load generator writes. It then restores it and measures RTO and RPO.
+It checks that every order is back, that ids are not reused, and that CDC
+still reaches S3. It pauses Argo CD auto-sync for those apps while it runs, and
+writes `docs/dr/<time>-dr-test.md`. See
+[ADR 0015](docs/decisions/0015-velero-dr-drill.md) and the
+[postmortem](docs/postmortems/2026-12-03-cdc-skipped-changes-after-restore.md)
+from the drill that found CDC silently broken after a restore.
+
 ### Lite profile (8 GB laptops)
 
 ```bash
@@ -295,6 +327,8 @@ make down
 | `scale-demo` | Burst load and watch KEDA scale `orders-consumer` on Kafka lag |
 | `rightsizing` / `goldilocks` | VPA recommendations in the terminal / the Goldilocks dashboard |
 | `slo` | Freshness SLI, p50/p95/p99 probe latency and error budget, from Prometheus (`WINDOW=1h`) |
+| `chaos` | Run one Chaos Mesh experiment (`EXPERIMENT=<name>`) and write a measured report to `chaos/reports/` |
+| `dr-test` | Back up `orders`, delete the namespace, restore it; measure RTO/RPO, check data and CDC; report in `docs/dr/` |
 | `grafana-password` | Print the Grafana admin password |
 | `alerts-discord` / `alerts-slack` | Send alerts to a chat webhook (URL stored as a Secret, not in git) |
 | `status` | Nodes, Argo CD apps, unhealthy pods, S3 health |
@@ -321,13 +355,15 @@ make down
 ├── charts/orders-api/          # hand-written Helm chart: Rollout canary, analysis, services, loadgen, KEDA-scaled consumer
 ├── apps/orders-api/            # Python service, load generator, tests, Dockerfile
 ├── images/kafka-connect/       # Connect image: Strimzi + Debezium + Aiven S3 sink
+├── chaos/                      # Chaos Mesh experiments + reports/ from real runs
 ├── observability/              # PodMonitors, SLO + alert rules (with promtool tests), dashboards, receivers
-├── scripts/                    # bootstrap, teardown, demo, scale-demo, measure-lag (make slo), rightsizing, checks
+├── scripts/                    # bootstrap, teardown, demo, scale-demo, measure-lag (make slo), rightsizing, chaos-run, dr-test, checks
 └── docs/
     ├── architecture.md
-    ├── decisions/              # ADRs 0001–0013
+    ├── decisions/              # ADRs 0001–0015
     ├── runbooks/               # one per alert, linked from each alert's runbook_url
-    └── postmortems/            # from real chaos runs (Phase 6)
+    ├── dr/                     # DR drill reports (make dr-test)
+    └── postmortems/            # from real failure-injection runs (Phase 6)
 ```
 
 ## Design principles
@@ -421,6 +457,11 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 
 | Metric | Value |
 |---|---|
+| **DR drill RTO** (`make dr-test`: restore started → orders-api serving restored data, includes CDC rewind; [report](docs/dr/20261203T101317Z-dr-test.md)) | **36.8 s**; Velero restore 15.4 s; all 3,412 backed-up orders restored; insert → S3 after the restore 6.3 s |
+| DR drill RPO (namespace deleted 30 s after the backup) | 58 orders lost from Postgres (their events are still in Kafka and S3); RPO = time since the last backup |
+| DR backup cost (Postgres fenced for a consistent copy) | 32.7 s of write downtime; backup 6.7 s for 234 MB of pgdata |
+| Chaos: kill the Kafka Connect worker ([report](chaos/reports/20261203T093324Z-connect-worker-kill.md)) | CDC stalled ~45 s (max freshness 44.7 s vs 9.8 s baseline), back to baseline +31 s, 0 of 60 probes lost, 0 over the 60 s SLO. **No alert fires**: the stall stays under the SLO |
+| Chaos: kill one of 3 Kafka nodes ([report](chaos/reports/20261203T093850Z-kafka-broker-kill.md)) | no measurable impact (max freshness 8.4 s vs 8.8 s baseline), node ready again after 23 s, 0 probes lost |
 | `make up` from scratch → all 18 apps Synced/Healthy (Phase 5, full, images pre-cached, 2026-12-02) | 523 s |
 | `PROFILE=lite make up` from scratch → all 12 apps Synced/Healthy (2 kind nodes) | 337 s |
 | Memory, full profile (3 nodes, under load) | ~9.3 GiB (`docker stats`); pods' working set ~7.5 GiB |
@@ -450,4 +491,4 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
 | Lite profile on a real 8 GB laptop | TODO(measure) |
-| DR restore RTO | TODO(measure) (Phase 6) |
+| Chaos `postgres-network-delay` (200 ms ± 50 ms to the primary) | TODO(measure): needs `sch_netem`, which this VM's kernel lacks |
