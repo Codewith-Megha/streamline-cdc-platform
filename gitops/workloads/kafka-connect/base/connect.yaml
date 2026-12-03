@@ -54,3 +54,14 @@ spec:
   jvmOptions:
     "-Xms": 512m
     "-Xmx": 512m
+  # Strimzi's default liveness probe starts after 60 s and kills the pod after
+  # 3 failures (~90 s). Connect scans every plugin jar at startup, and with a
+  # 1-CPU limit on a busy laptop that alone can take longer, so the pod was
+  # killed mid-startup over and over (exit 0, CrashLoopBackOff). Give it 3
+  # minutes; readiness still gates traffic as soon as it is up.
+  livenessProbe:
+    initialDelaySeconds: 180
+    timeoutSeconds: 5
+  readinessProbe:
+    initialDelaySeconds: 30
+    timeoutSeconds: 5
