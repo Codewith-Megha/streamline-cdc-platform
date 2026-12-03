@@ -184,7 +184,13 @@ apps:
             limits: { cpu: 200m, memory: 128Mi }
           # Receivers are AlertmanagerConfig resources (observability/alerting);
           # apply them to all alerts, not just those from their own namespace.
-          alertmanagerConfigSelector: {}
+          # Only receivers switched on by `make alerts-discord|slack` (which
+          # creates the webhook Secret and adds this label) are used. Selecting
+          # them all made the operator reject the ones without a Secret, and
+          # PrometheusOperatorRejectedResources fired forever (found in Phase 6).
+          alertmanagerConfigSelector:
+            matchLabels:
+              alerting.streamline.dev/enabled: "true"
           alertmanagerConfigMatcherStrategy:
             type: None
       grafana:

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Stores a Discord or Slack incoming-webhook URL as a Kubernetes Secret for
-# Alertmanager (observability/alerting/receivers.yaml). The URL never touches
-# git. Usage: scripts/set-alert-webhook.sh discord|slack   (reads WEBHOOK_URL,
-# or prompts without echoing it).
+# Alertmanager and enables that receiver (observability/alerting/receivers.yaml).
+# The URL never touches git.
+# Usage: scripts/set-alert-webhook.sh discord|slack   (reads WEBHOOK_URL, or
+# prompts without echoing it).
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -28,4 +29,8 @@ esac
 kubectl --context "${KUBE_CONTEXT}" -n monitoring create secret generic "alertmanager-${kind}" \
   --from-file=webhook-url=<(printf '%s' "${url}") --dry-run=client -o yaml \
   | kubectl --context "${KUBE_CONTEXT}" apply -f - >/dev/null
-log "Saved secret monitoring/alertmanager-${kind}. Alertmanager picks it up within a minute."
+# Switch the receiver on (observability/alerting/receivers.yaml). Argo CD does
+# not manage this label, so it is kept across syncs.
+kubectl --context "${KUBE_CONTEXT}" -n monitoring label alertmanagerconfig "${kind}" \
+  alerting.streamline.dev/enabled=true --overwrite >/dev/null
+log "Saved secret monitoring/alertmanager-${kind} and enabled the ${kind} receiver. Alertmanager picks it up within a minute."
