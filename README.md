@@ -492,4 +492,4 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
 | Lite profile on a real 8 GB laptop | TODO(measure) |
-| Chaos `postgres-network-delay` (200 ms ± 50 ms to the primary) | TODO(measure): needs `sch_netem`, which this VM's kernel lacks |
+| Chaos: 200 ms ± 50 ms network delay to the Postgres primary for 3 min (Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | no CDC impact: max freshness 10.2 s vs 10.3 s baseline, 0 of 60 probes lost, 0 over the 60 s SLO; slowest API insert 0.74 s (each insert makes several round trips to Postgres); no alert |
