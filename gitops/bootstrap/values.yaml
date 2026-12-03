@@ -357,6 +357,14 @@ apps:
     namespace: chaos-mesh
     syncWave: "2" # needs the cert-manager CRDs
     profiles: [full] # not in the 8 GB lite profile
+    # The chart picks the cert-manager API version from .Capabilities and
+    # falls back to the long-gone v1alpha2 when it cannot see cert-manager.io/v1.
+    # Setting this replaces the cluster's list, so it names every API version
+    # the chart checks for (webhooks, Ingress) too.
+    helmApiVersions:
+      - cert-manager.io/v1
+      - admissionregistration.k8s.io/v1
+      - networking.k8s.io/v1/Ingress
     # cert-manager's cainjector fills in the webhooks' caBundle at runtime.
     ignoreDifferences:
       - group: admissionregistration.k8s.io
