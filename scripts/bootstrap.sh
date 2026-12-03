@@ -45,6 +45,22 @@ terraform -chdir="${CLUSTER_DIR}" init -input=false -upgrade=false >/dev/null
 
 # Upgrading a running cluster (as opposed to a fresh `make up`):
 if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  # After a reboot or `wsl --shutdown`, Docker may not restart kind's node
+  # containers, and when it does the API server needs a minute or two.
+  stopped="$(docker ps -a --filter "label=io.x-k8s.kind.cluster=${CLUSTER_NAME}" \
+    --filter status=exited --filter status=created --format '{{.Names}}')"
+  if [ -n "${stopped}" ]; then
+    log "Starting stopped kind nodes: ${stopped//$'\n'/ }"
+    # shellcheck disable=SC2086 # one container name per word
+    docker start ${stopped} >/dev/null
+  fi
+  log "Waiting for the Kubernetes API server (up to 5 min after a restart)"
+  for _ in $(seq 1 150); do
+    kubectl --context "${KUBE_CONTEXT}" get --raw /readyz >/dev/null 2>&1 && break
+    sleep 2
+  done
+  kubectl --context "${KUBE_CONTEXT}" get --raw /readyz >/dev/null 2>&1 \
+    || die "the Kubernetes API server of ${CLUSTER_NAME} is not answering: check 'docker ps -a' (or run 'make down' and 'make up')"
   # Argo CD tracks the branch, so after a merge it may already have synced an
   # app whose namespace this stack is meant to create (with its credentials),
   # e.g. `velero` in Phase 6. Adopt such a namespace instead of failing with
@@ -59,10 +75,18 @@ if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
   done
   # Kyverno's webhooks fail closed: while its admission controller is down or
   # restarting, every change to a Deployment (SeaweedFS here) is rejected.
-  if kubectl --context "${KUBE_CONTEXT}" -n kyverno get deploy kyverno-admission-controller >/dev/null 2>&1; then
-    log "Waiting for Kyverno's admission controller (its webhooks block changes while it is down)"
-    kubectl --context "${KUBE_CONTEXT}" -n kyverno rollout status deploy/kyverno-admission-controller --timeout=300s \
-      || die "Kyverno's admission controller is not ready: check 'kubectl -n kyverno get pods' (often memory)"
+  # Check the webhook's Service has a ready endpoint: right after a restart
+  # the Deployment's status can still say "available" from before.
+  kyverno_ready() {
+    kubectl --context "${KUBE_CONTEXT}" -n kyverno get endpointslices \
+      -l kubernetes.io/service-name=kyverno-svc \
+      -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' 2>/dev/null | grep -qx true
+  }
+  if kubectl --context "${KUBE_CONTEXT}" get namespace kyverno >/dev/null 2>&1; then
+    log "Waiting for Kyverno's admission webhook (it blocks changes while it is down)"
+    for _ in $(seq 1 150); do kyverno_ready && break; sleep 2; done
+    kyverno_ready \
+      || die "Kyverno's admission webhook is not ready: check 'kubectl -n kyverno get pods' (often memory)"
   fi
 fi
 terraform -chdir="${CLUSTER_DIR}" apply -input=false -auto-approve
@@ -74,7 +98,7 @@ s3_endpoint="$(terraform -chdir="${CLUSTER_DIR}" output -raw s3_endpoint)"
 # SeaweedFS can take a few minutes to answer.
 log "Waiting for the S3 endpoint ${s3_endpoint}"
 for _ in $(seq 1 150); do
-  if curl -fsS -o /dev/null "${s3_endpoint}/healthz"; then break; fi
+  if curl -fs -o /dev/null "${s3_endpoint}/healthz" 2>/dev/null; then break; fi
   sleep 2
 done
 curl -fsS -o /dev/null "${s3_endpoint}/healthz" || die "S3 endpoint did not become ready"
