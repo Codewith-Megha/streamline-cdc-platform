@@ -207,6 +207,22 @@ apps:
         resources:
           requests: { cpu: 50m, memory: 128Mi }
           limits: { cpu: "1", memory: 384Mi }
+        # Merged into the chart's grafana.ini. By default Grafana downloads
+        # and installs "preinstalled" plugins from grafana.com in the
+        # background on every start (3+ minutes at full CPU on a laptop, and
+        # again after each restart because its storage is not persistent),
+        # and phones home for updates and usage stats. None of that is needed
+        # here, and a laptop platform should not depend on grafana.com.
+        grafana.ini:
+          plugins:
+            preinstall_disabled: true
+          analytics:
+            reporting_enabled: false
+            check_for_updates: false
+            check_for_plugin_updates: false
+            feedback_links_enabled: false
+          news:
+            news_feed_enabled: false
         startupProbe:
           httpGet: { path: /healthz, port: grafana }
           periodSeconds: 5
