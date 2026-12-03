@@ -81,6 +81,20 @@ api_writes()    { curl -fsS -o /dev/null --max-time 5 -X POST "${API}/orders" -H
                     -d '{"customer_id": "dr-drill", "amount_cents": 1, "currency": "EUR"}'; }
 ns_gone()       { ! k get namespace "${NS}" >/dev/null 2>&1; }
 
+# Highest order id already published downstream, from the newest S3 object of
+# each Kafka partition (keys are <partition>-<start offset>, under dt=/hr=
+# prefixes) over the last two hours. In a real disaster the database is gone,
+# so this cannot come from Postgres.
+max_published_id() {
+  local now t key
+  s3_init
+  now="$(date +%s)"
+  for t in $(( now - 3600 )) "${now}"; do s3_list cdc-events "$(cdc_hour_prefix cdc.public.orders "${t}")" | cut -f1; done \
+    | awk -F/ '{ split($NF, p, "-"); latest[p[1]] = $0 } END { for (k in latest) print latest[k] }' \
+    | while read -r key; do s3_get "cdc-events/${key}" | gzip -dc; done \
+    | jq -s '[.[].value | (.after.id // .before.id // 0)] | max // 0'
+}
+
 # --- preflight ---------------------------------------------------------------
 k -n velero get backupstoragelocation default >/dev/null 2>&1 \
   || die "Velero is not installed (it is part of the full profile, not lite)"
@@ -195,16 +209,37 @@ spec:
 EOF
 wait_velero restores "${BACKUP}"
 mark restore_done; log "Velero restore completed in $(secs restore_start restore_done)s"
+# --- 4b. reopen safely -----------------------------------------------------------
+# The restored database is behind what downstream has already seen: orders
+# written after the backup are gone from Postgres but their change events are
+# in Kafka and S3. Two things must be fixed before anything writes again:
+#  - ids: the sequence would hand out ids already published with other data;
+#  - CDC: the connector must stream from the restored replication slot
+#    (offset.mismatch.strategy=trust_slot in the connector config).
+# So writers stay at zero until the sequence has moved past the highest id
+# that downstream has seen.
+api_replicas="$(k -n "${NS}" get rollouts.argoproj.io orders-api -o jsonpath='{.spec.replicas}')"
+loadgen_replicas="$(k -n "${NS}" get deployment orders-loadgen -o jsonpath='{.spec.replicas}')"
+k -n "${NS}" patch rollouts.argoproj.io orders-api --type merge -p '{"spec":{"replicas":0}}' >/dev/null
+k -n "${NS}" scale deployment orders-loadgen --replicas=0 >/dev/null
 # The backup was taken while fenced, so the restored cluster is fenced too:
 # Postgres only starts once we say so, after its data is in place.
 unfence
 wait_for "Postgres to accept connections" "${TIMEOUT}" db_accepts
-mark db_ready; log "Postgres is up on the restored volume"
+mark db_ready; log "Postgres is up on the restored volume (writers still stopped)"
+
+read -r restored_count restored_max < <(sql 'SELECT count(*), coalesce(max(id), 0) FROM orders' | tr '|' ' ')
+published_max="$(max_published_id)"
+next_id=$(( (published_max > restored_max ? published_max : restored_max) + 1 ))
+sql "SELECT setval(pg_get_serial_sequence('orders', 'id'), ${next_id}, false)" >/dev/null
+log "Restored ${restored_count} orders (max id ${restored_max}); highest id already in S3: ${published_max}; new orders start at ${next_id}"
+
+k -n "${NS}" patch rollouts.argoproj.io orders-api --type merge -p "{\"spec\":{\"replicas\":${api_replicas}}}" >/dev/null
+k -n "${NS}" scale deployment orders-loadgen --replicas="${loadgen_replicas}" >/dev/null
 wait_for "orders-api to be ready" "${TIMEOUT}" api_ready
 wait_for "orders-api to accept writes" 120 api_writes
 mark api_ready; log "orders-api serves reads and writes again: RTO $(secs restore_start api_ready)s"
 
-read -r post_count _ < <(sql 'SELECT count(*), coalesce(max(id), 0) FROM orders' | tr '|' ' ')
 kept="$(sql "SELECT count(*) FROM orders WHERE id <= ${pre_max}")"
 [ "${kept}" = "${pre_count}" ] \
   || die "data check failed: ${kept} of the ${pre_count} orders from before the backup were restored"
@@ -239,8 +274,9 @@ cat > "${REPORT}" <<EOF
 | Velero restore duration (objects + volume data) | $(secs restore_start restore_done) s |
 | **RTO**: restore started -> orders-api serving the restored data | **$(secs restore_start api_ready) s** |
 | Time from deletion -> orders-api serving again | $(secs disaster api_ready) s (includes $(secs disaster deleted) s for the namespace to be deleted) |
-| Orders before the backup / restored / check | ${pre_count} / ${post_count} / all ${pre_count} restored |
-| **RPO**: orders written after the backup, lost | **${lost}** (max id ${dis_max} at deletion, ${pre_max} in the backup); RPO = time since the last backup |
+| Orders before the backup / restored / check | ${pre_count} / ${restored_count} / all ${pre_count} restored |
+| Order ids after the restore | continue from ${next_id} (highest id already in S3: ${published_max}), so no id is reused |
+| **RPO**: orders written after the backup, lost from Postgres | **${lost}** (max id ${dis_max} at deletion, ${pre_max} in the backup); RPO = time since the last backup. Their change events are still in Kafka and S3 |
 | Argo CD back to Synced/Healthy after resuming auto-sync | $(secs api_ready gitops_ok) s |
 | CDC check after the restore (insert -> S3) | ${cdc_latency} |
 EOF
