@@ -105,9 +105,20 @@ integration turned on. Clone the repo into the Linux home folder (`~`), not
 [wsl2]
 # 16 GB laptop, full profile. On an 8 GB laptop use memory=6GB and PROFILE=lite.
 memory=12GB
+# 6+ CPUs recommended for the full profile. Leave processors= out (WSL then
+# uses all of them) or set it to about half your logical CPUs.
+processors=8
 ```
 
-Then run `wsl --shutdown` and restart Docker Desktop.
+Then run `wsl --shutdown` (in PowerShell) and restart Docker Desktop.
+
+The full profile ran fine on a 4-vCPU / 16 GB Linux VM. On a 16 GB Windows
+laptop with `processors=4` and `memory=12GB`, it did not stay stable: WSL was
+swapping, the API server fell behind, and controllers kept restarting (the
+scheduler, controller-manager and operators each 20–37 times in 43 h, far more
+than the few WSL and Docker restarts in that time explain). That led
+to startup timeouts in Kafka Connect, Argo CD and Grafana. `make prereqs` warns
+when Docker has fewer than 6 CPUs for the full profile.
 
 ```bash
 make prereqs   # checks tool versions, that Docker is running, and free RAM

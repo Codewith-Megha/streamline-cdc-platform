@@ -77,6 +77,17 @@ elif [ "${avail_gib}" -lt 11 ] && [ "${PROFILE:-full}" = full ]; then
   warn "the full profile needs ~10 GiB; with less, use PROFILE=lite make up."
 fi
 
+# CPUs Docker can use (on Windows: what WSL2 is given in .wslconfig). The
+# full profile ran fine on a 4-vCPU Linux VM, but on a WSL2 laptop with
+# processors=4 (and swapping) its control plane fell behind: leader-election
+# leases timed out and controllers restarted in a loop.
+log "CPUs"
+cpus="$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 0)"
+echo "  available to Docker: ${cpus}"
+if [ "${cpus}" -gt 0 ] && [ "${cpus}" -lt 6 ] && [ "${PROFILE:-full}" = full ]; then
+  warn "6+ CPUs recommended for the full profile (${cpus} available); on Windows raise processors= in .wslconfig (or remove it), or use PROFILE=lite."
+fi
+
 if [ "${missing}" -ne 0 ]; then
   die "prerequisites missing — see above. Install guides are linked in README.md."
 fi
