@@ -22,7 +22,7 @@ storage. It is deployed with **Terraform + Argo CD (GitOps)** on a local
 | 4. Observability & SLOs | kube-prometheus-stack, dashboards as code, replication-lag SLO, burn-rate alerts | ✅ done |
 | 5. Scaling & efficiency | KEDA on consumer lag, Goldilocks, 8 GB lite profile | ✅ done |
 | 6. Reliability | Chaos Mesh, Velero DR with measured RTO, postmortem | ✅ done |
-| 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules, final polish | ⏳ next |
+| 7. AWS-ready IaC | VPC / EKS / IRSA / S3 modules (validate-only), final polish | ✅ done |
 
 ## Architecture
 
@@ -75,6 +75,7 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | metrics-server / VPA (recommender) / Goldilocks | 0.9.0 / 1.8.1 / 4.16 | [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md) |
 | Chaos Mesh / cert-manager | 2.8.9 / 1.21.3 | [ADR 0014](docs/decisions/0014-chaos-mesh-and-cert-manager.md) |
 | Velero / AWS plugin (Kopia file-system backup) | 1.18.5 (chart 12.2.5) / 1.14.5 | [ADR 0015](docs/decisions/0015-velero-dr-drill.md) |
+| AWS provider / tflint / tflint-ruleset-aws (validate-only, `terraform/aws`) | 6.74.0 / 0.66.0 / 0.50.0 | [ADR 0016](docs/decisions/0016-aws-ready-iac.md) |
 | Trivy / Checkov / gitleaks / Syft / cosign | 0.76.2 / 3.4.12 / 8.30.1 / via sbom-action 0.24.4 / 3.1.6 | [ADR 0009](docs/decisions/0009-supply-chain.md) |
 
 ## Quickstart
@@ -88,7 +89,7 @@ More detail is in [docs/architecture.md](docs/architecture.md); decisions are in
 | kubectl | 1.37 | https://kubernetes.io/docs/tasks/tools/ |
 | Terraform (or OpenTofu) | 1.17.2 (>= 1.9) | https://developer.hashicorp.com/terraform/install |
 | make, git, curl, jq, python3, bash ≥ 4.4 | any recent | your OS package manager (macOS: `brew install bash jq`) |
-| helm, shellcheck *(optional, for `make lint`)* | 3.22 / 0.9 | https://helm.sh/docs/intro/install/ |
+| helm, shellcheck, tflint *(optional, for `make lint`)* | 3.22 / 0.9 / 0.66 | https://helm.sh/docs/intro/install/ |
 
 **Memory:** the full profile uses about **9.3 GiB** and needs a **16 GB
 laptop** with **12 GB** given to Docker/WSL. On an **8 GB laptop**, use the
@@ -346,7 +347,7 @@ make down
 | `down` | Delete the cluster and everything in it |
 | `images` | Build our images locally and scan them with the CI gates (the cluster never runs local builds) |
 | `test` | orders-api unit tests |
-| `lint` | `terraform fmt`/`validate`, `helm lint`, `kustomize build`, `shellcheck`, `promtool` rule checks + unit tests, embedded-config YAML |
+| `lint` | `terraform fmt`/`validate` (local and AWS stacks), `tflint` (with the AWS ruleset), `helm lint`, `kustomize build`, `shellcheck`, `promtool` rule checks + unit tests, embedded-config YAML |
 | `argocd-password` | Print the Argo CD admin password |
 | `s3-credentials` | Print `export` lines for the S3 admin credentials |
 
@@ -356,9 +357,10 @@ make down
 .
 ├── Makefile                    # entry points (make help)
 ├── .github/workflows/          # ci-app (build/scan/SBOM/sign), ci-iac (IaC + secrets scanning), release
-├── terraform/local/
-│   ├── cluster/                # stack 1: kind + SeaweedFS + S3 identities (local state)
-│   └── bootstrap/              # stack 2: Argo CD + root app (state in S3)
+├── terraform/
+│   ├── local/cluster/          # stack 1: kind + SeaweedFS + S3 identities (local state)
+│   ├── local/bootstrap/        # stack 2: Argo CD + root app (state in S3)
+│   └── aws/                    # validate-only: modules (vpc, eks, irsa, s3-bucket) + envs/example
 ├── gitops/
 │   ├── bootstrap/              # app-of-apps Helm chart: one Application per entry, sync waves
 │   ├── platform/               # namespaces, postgres (CNPG), kafka (base + lite overlay), policies (Kyverno), rightsizing (VPAs)
@@ -371,7 +373,7 @@ make down
 ├── scripts/                    # bootstrap, teardown, demo, scale-demo, measure-lag (make slo), rightsizing, chaos-run, dr-test, checks
 └── docs/
     ├── architecture.md
-    ├── decisions/              # ADRs 0001–0015
+    ├── decisions/              # ADRs 0001–0016
     ├── runbooks/               # one per alert, linked from each alert's runbook_url
     ├── dr/                     # DR drill reports (make dr-test)
     └── postmortems/            # from real failure-injection runs (Phase 6)
@@ -402,6 +404,84 @@ make down
   reviewed changes ([ADR 0012](docs/decisions/0012-keda-lag-autoscaling.md),
   [ADR 0013](docs/decisions/0013-rightsizing-and-lite-profile.md)).
 - **Idempotent scripts** with `set -euo pipefail`.
+- **Cloud-ready, not cloud-billed.** The AWS modules are linted and
+  policy-checked in CI like the rest of the code, but never applied
+  ([ADR 0016](docs/decisions/0016-aws-ready-iac.md)).
+
+## On AWS (validate-only)
+
+[`terraform/aws/`](terraform/aws/README.md) shows how this platform would map
+onto AWS. Modules for a 3-AZ VPC, EKS, IRSA roles and S3 buckets, plus an
+example stack that wires them together. **It has never been applied.** CI runs
+`fmt`, `validate`, tflint with the AWS ruleset, Checkov and Trivy on it, and
+nothing needs an AWS account. Design choices and every Checkov skip are in
+[ADR 0016](docs/decisions/0016-aws-ready-iac.md).
+
+| On kind (runs here) | On AWS (example stack) |
+|---|---|
+| kind, 3 nodes | EKS 1.35 in a 3-AZ VPC, 3 × m6i.large managed nodes, private API endpoint, KMS-encrypted Secrets |
+| SeaweedFS buckets | S3: SSE-KMS, versioning, TLS-only, access logs, lifecycle; Object Lock on backups |
+| S3 access keys in Kubernetes Secrets | IRSA: one IAM role per service account (Kafka Connect writes, prober reads, Velero backs up), no static keys |
+| Velero with Kopia file copies | Velero with EBS volume snapshots (velero-plugin-for-aws) |
+
+### What I'd do in production on AWS
+
+These are the next steps, not things this repo has built or tested:
+
+- **Postgres:** Amazon RDS / Aurora PostgreSQL with logical replication
+  (`rds.logical_replication=1`), or keep CloudNativePG on EKS with WAL
+  archiving to S3 for point-in-time recovery. Either way, alert on replication
+  slot lag, because a stuck slot fills the disk.
+- **Kafka:** Amazon MSK (or MSK Connect for Debezium and the S3 sink) to hand
+  off broker operations, or keep Strimzi with brokers spread across 3 AZs
+  (rack awareness) on gp3 volumes. The choice depends on team skills and cost.
+- **Secrets:** AWS Secrets Manager with External Secrets Operator, instead of
+  Secrets generated at bootstrap; rotate the Debezium user's password.
+- **Nodes and ingress:** Karpenter for node autoscaling (Spot for the
+  stateless consumers), the AWS Load Balancer Controller with ACM certificates
+  in place of the localhost port mappings, and PodDisruptionBudgets for
+  everything stateful.
+- **Data protection:** S3 cross-region replication for `cdc-events` and the
+  backups, Object Lock in compliance mode for prod backups, AWS Backup or
+  Velero EBS snapshots on a schedule, and the DR drill (`make dr-test`) run
+  monthly against a staging cluster, with RTO and RPO tracked over time.
+- **Delivery:** separate accounts per environment (AWS Organizations, SSO),
+  GitHub Actions deploying through OIDC-federated roles (no access keys),
+  `terraform plan` on every PR with a manual approval for `apply`, and
+  Argo CD pointing at per-environment overlays.
+- **Security and observability:** GuardDuty (including EKS runtime
+  monitoring), Security Hub, CloudTrail to a locked-down log account, and
+  Amazon Managed Prometheus and Grafana, or the same kube-prometheus-stack with
+  long-term storage in S3 (Thanos or Mimir). The SLOs, alerts and runbooks
+  carry over as they are.
+- **Cost:** VPC endpoints for S3 (already in the example) and ECR, so image
+  pulls and CDC writes don't pay NAT gateway charges. Use one NAT gateway in
+  dev and one per AZ in prod, and add budgets and anomaly alerts per account.
+
+## Record a demo GIF
+
+No GIF is committed yet. One will be added only when it is recorded from a real
+run. To record one, use [asciinema](https://asciinema.org/) (terminal) and
+[agg](https://github.com/asciinema/agg) to turn it into a GIF. Any screen
+recorder also works for the Grafana part.
+
+```bash
+asciinema rec demo.cast -c "make demo && make slo"
+```
+
+```bash
+agg demo.cast docs/images/demo.gif
+```
+
+A good 60–90 s story:
+1. `make status`: all apps Synced/Healthy.
+2. `make demo`: an insert reaches S3 in seconds.
+3. `make chaos EXPERIMENT=connect-worker-kill` while the Grafana *CDC pipeline
+   & freshness SLO* dashboard shows the stall and recovery.
+4. The end of a `make dr-test` report.
+
+Then add it near the top of this README as
+`![demo](docs/images/demo.gif)`.
 
 ## Troubleshooting
 
@@ -501,6 +581,7 @@ Numbers come only from real runs. All of them were measured on a Linux VM with
 | Memory of the 3 kind nodes, full Phase 2 with load running | ~6.1 GiB |
 | End-to-end latency, API insert → object in S3 (`make demo`, 1 run, Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | 6.55 s |
 | Argo CD self-heal of a deleted object (Phase 1) | ~2 s |
+| `terraform/aws` static checks (Phase 7): `fmt`, `validate` (all 7 stacks), tflint + AWS ruleset, Checkov, Trivy config | all pass, 0 Checkov failures (inline skips with reasons: [ADR 0016](docs/decisions/0016-aws-ready-iac.md)); a planted invalid instance type is caught by tflint. Never applied to AWS |
 | `make up` from scratch on a laptop (cold image pulls) | TODO(measure) |
 | Lite profile on a real 8 GB laptop | TODO(measure) |
 | Chaos: 200 ms ± 50 ms network delay to the Postgres primary for 3 min (Windows 11 laptop, WSL2 + Docker Desktop, 16 GB) | no CDC impact: max freshness 10.2 s vs 10.3 s baseline, 0 of 60 probes lost, 0 over the 60 s SLO; slowest API insert 0.74 s (each insert makes several round trips to Postgres); no alert |

@@ -41,3 +41,6 @@ __pycache__/
 .vscode/
 *.swp
 .DS_Store
+
+# Reusable modules do not pin providers in a lock file; root modules do.
+terraform/aws/modules/**/.terraform.lock.hcl

@@ -19,3 +19,6 @@ context, decision, consequences. A superseded record is kept and marked, not del
 | [0011](0011-observability-and-slo.md) | Observability: kube-prometheus-stack and a black-box freshness SLO | Accepted |
 | [0012](0012-keda-lag-autoscaling.md) | KEDA: scale the CDC consumer on Kafka consumer-group lag | Accepted |
 | [0013](0013-rightsizing-and-lite-profile.md) | Right-sizing with VPA/Goldilocks, and an 8 GB lite profile | Accepted |
+| [0014](0014-chaos-mesh-and-cert-manager.md) | Chaos Mesh for fault injection, with cert-manager for its certificates | Accepted |
+| [0015](0015-velero-dr-drill.md) | Velero backups and a scripted DR drill for the orders namespace | Accepted |
+| [0016](0016-aws-ready-iac.md) | AWS-ready Terraform modules (VPC, EKS, IRSA, S3), validate-only | Accepted |

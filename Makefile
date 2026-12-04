@@ -12,7 +12,7 @@ KUBE_CONTEXT := kind-$(CLUSTER_NAME)
 PROFILE ?= full
 export CLUSTER_NAME PROFILE
 
-TF_DIRS := terraform/local/cluster terraform/local/bootstrap
+TF_DIRS := $(sort $(dir $(wildcard terraform/*/*/*.tf terraform/aws/*/*/*.tf)))
 KUSTOMIZE_DIRS := $(shell find gitops -name kustomization.yaml -exec dirname {} \;)
 APP_DIR := apps/orders-api
 VENV := $(APP_DIR)/.venv
@@ -106,13 +106,17 @@ s3-credentials: ## Print export lines for the in-cluster S3 credentials
 
 .PHONY: lint
 # Validation uses its own data dir so it never touches the real (S3) backend.
-lint: ## Static checks: terraform, helm, kustomize, shellcheck, promtool rule checks and tests
+lint: ## Static checks: terraform (fmt, validate, tflint), helm, kustomize, shellcheck, promtool rule checks and tests
 	terraform fmt -check -recursive terraform
 	@for d in $(TF_DIRS); do \
 		echo "terraform validate $$d"; \
 		TF_DATA_DIR=.terraform-lint terraform -chdir=$$d init -backend=false -input=false >/dev/null; \
 		TF_DATA_DIR=.terraform-lint terraform -chdir=$$d validate; \
 	done
+	@if command -v tflint >/dev/null; then \
+		tflint --init --config "$(CURDIR)/.tflint.hcl" >/dev/null && \
+		tflint --recursive --config "$(CURDIR)/.tflint.hcl" --format compact; \
+	else echo "tflint not installed: skipping tflint (CI runs it)"; fi
 	@if command -v helm >/dev/null; then \
 		helm lint terraform/local/bootstrap/charts/root-app --set repoURL=https://example.invalid; \
 		helm lint gitops/bootstrap --set repoURL=https://example.invalid; \
