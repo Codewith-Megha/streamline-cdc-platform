@@ -1,4 +1,4 @@
-# CLAUDE.md — GitOps CDC Data Platform on Kubernetes
+# Project brief — GitOps CDC Data Platform on Kubernetes
 
 ## What this project is
 A portfolio project for a DevOps engineer (3+ yrs, AWS/Terraform/EKS/CI-CD, data-platform background).
@@ -46,7 +46,7 @@ command, and well documented.
 ## Repo layout (target)
 ```
 .
-├── CLAUDE.md
+├── docs/project-brief.md
 ├── README.md                # architecture diagram (Mermaid), quickstart, demo GIF, results
 ├── Makefile                 # make up / down / demo / chaos / dr-test / lint
 ├── terraform/
