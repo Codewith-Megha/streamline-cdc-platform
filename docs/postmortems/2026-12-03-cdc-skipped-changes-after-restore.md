@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-03
 - **Status:** Resolved (fix verified by a full drill, see "Verification")
-- **Environment:** local kind cluster, full profile, branch `claude/phase-6-reliability`
+- **Environment:** local kind cluster, full profile, branch `phase-6-reliability`
 - **Found by:** `make dr-test`, the scripted disaster-recovery drill (ADR 0015)
 - **Blameless:** this is about the design, not the people or the code author
 
