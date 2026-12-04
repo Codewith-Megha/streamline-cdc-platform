@@ -1,7 +1,7 @@
 # Architecture
 
-> Status: **Phase 5 (scaling & efficiency)** is done. Components from later
-> phases are marked *planned* and are not in the repo yet.
+> Status: all seven phases are done. Everything below runs locally on kind,
+> except the AWS mapping at the end, which is validate-only and never applied.
 
 ## Data path
 
@@ -213,5 +213,32 @@ No secret value is in git. See [ADR 0008](decisions/0008-cdc-credentials.md).
   S3 ([postmortem](postmortems/2026-12-03-cdc-skipped-changes-after-restore.md)).
   It ends with an insert → S3 check and writes a report to `docs/dr/`.
 
-## Planned (Phase 7)
-- The AWS modules (validate-only) and final polish.
+## On AWS: validate-only modules (Phase 7)
+
+`terraform/aws/` maps this platform onto AWS
+([ADR 0016](decisions/0016-aws-ready-iac.md),
+[terraform/aws/README.md](../terraform/aws/README.md)). CI lints it and
+nothing ever applies it.
+
+```mermaid
+flowchart LR
+  subgraph vpc["VPC: 3 AZs, private + public subnets"]
+    subgraph eks["EKS 1.35: private endpoint, KMS Secrets, access entries"]
+      connect["Kafka Connect<br/>SA streaming/cdc-connect"]
+      prober["cdc-prober<br/>SA storage/cdc-prober"]
+      velero["Velero<br/>SA velero/velero-server"]
+    end
+    gw["S3 gateway endpoint"]
+  end
+  oidc{{"EKS OIDC provider"}}
+  connect -- "IRSA: write" --> cdc[("S3 cdc-events<br/>SSE-KMS, versioned")]
+  prober -- "IRSA: read" --> cdc
+  velero -- "IRSA: backup + EBS snapshots" --> bk[("S3 velero-backups<br/>Object Lock 14 d")]
+  oidc -. "trusts one SA per role" .-> connect & prober & velero
+  cdc & bk -- "access logs" --> logs[("S3 access-logs<br/>SSE-S3")]
+  gw -.- cdc & bk
+```
+
+The kind version gives SeaweedFS access keys to pods as Kubernetes Secrets. On
+AWS each workload gets an IAM role through IRSA instead, scoped to one service
+account and one bucket, so there are no long-lived keys.

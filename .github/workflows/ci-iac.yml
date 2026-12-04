@@ -69,7 +69,10 @@ jobs:
       - run: tflint --init
         env:
           GITHUB_TOKEN: ${{ github.token }} # avoids API rate limits when fetching plugins
-      - run: tflint --recursive --format compact
+      # --config with an absolute path: in --recursive mode tflint otherwise
+      # looks for .tflint.hcl in each module directory and silently falls
+      # back to defaults (no AWS ruleset, no "recommended" preset).
+      - run: tflint --recursive --config "${GITHUB_WORKSPACE}/.tflint.hcl" --format compact
 
   checkov:
     name: checkov (terraform, k8s, helm, dockerfiles, actions)
